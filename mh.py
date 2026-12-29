@@ -12,16 +12,19 @@ MODEL = os.environ.get("MH_MODEL", "")
 KEY = os.environ.get("MH_API_KEY", "")
 EFFORT = os.environ.get("MH_EFFORT", "")  # reasoning_effort, e.g. low, high, xhigh
 MAX_STEPS = int(os.environ.get("MH_MAX_STEPS", "50"))
+MOUSE = os.environ.get("MH_MOUSE") == "1"
 CONTEXT = int(os.environ.get("MH_CONTEXT", "0"))
 
 DEFAULT_SYSTEM = """You are mh, an agent that owns its harness. Act, verify, be brief.
 - Your source: {self}
 - This prompt: {system}
 - Your tools: {tools}
+Before saying you are done, check that what you were asked to make exists and works.
+Only answer when asked a question; do not create files nobody asked for.
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
 
-VERSION = "0.7.0"
+VERSION = "0.7.3"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
 UI = None
 W_, G_, D_ = "38;5;231", "38;5;245", "38;5;240"
@@ -80,16 +83,17 @@ class Screen:
         self.log, self.buf, self.pos, self.scroll, self.busy = [], "", 0, 0, ""
         self.side = not (HOME / "side_off").exists()
         self.button = range(0)
+        self.pasting = False
         self.sel = 0
         self.fd = sys.stdin.fileno()
         self.old = termios.tcgetattr(self.fd)
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         tty.setcbreak(self.fd)
-        sys.stdout.write("\033[?1049h\033[2J\033[?1000h\033[?1006h")
+        sys.stdout.write("\033[?1049h\033[2J\033[?2004h" + ("\033[?1000h\033[?1006h" if MOUSE else ""))
 
     def close(self):
         termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
-        sys.stdout.write("\033[?1000l\033[?1006l\033[0m\033[?25h\033[?1049l")
+        sys.stdout.write("\033[?1000l\033[?1006l\033[?2004l\033[0m\033[?25h\033[?1049l")
         sys.stdout.flush()
 
     def toggle(self):
@@ -121,12 +125,13 @@ class Screen:
         start = 0
         while width(self.buf[start:self.pos]) > room - 1:
             start += 1
-        text = self.buf[start:] or 'Ask anything... "Fix broken tests"'
+        text = self.buf[start:].replace("\n", "⏎") or 'Ask anything... "Fix broken tests"'
         bar = (G_, "▌ ")
         rows = [paint(n, bar, bg=234),
                 paint(n, bar, (W_ if self.buf else D_, text), bg=234),
                 paint(n, bar, bg=234),
-                paint(n, bar, (W_ + ";1", "Build"), (D_, " · "), (W_, MODEL), (W_, f" · {EFFORT}" if EFFORT else ""), (D_, " · " + URL.split("/")[2]), bg=234)]
+                paint(n, bar, (W_ + ";1", "Build"), (D_, " · "), (W_, MODEL), (W_, f" · {EFFORT}" if EFFORT else ""), (D_, " · " + URL.split("/")[2]), bg=234),
+                paint(n, bar, bg=234)]
         return rows, 2 + width(self.buf[start:self.pos])
 
     def home(self, W, H):
@@ -184,13 +189,13 @@ class Screen:
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
             lines = wrap(text, n - len(rest) - 1)
             body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), (style, l)) for i, l in enumerate(lines)]
-        room = max(1, H - 7)
+        room = max(1, H - 8)
         self.scroll = max(0, min(self.scroll, len(body) - room))
         end = len(body) - self.scroll
         view = body[max(0, end - room):end]
         view += [paint(n)] * (room - len(view))
         box, cx = self.box(n - 2)
-        label = (" [× hide] " if side else " [≡ info] ") if W >= 90 else ""
+        label = ((" [× hide] " if side else " [≡ info] ") if MOUSE else " ctrl+b info ") if W >= 90 else ""
         self.button = range(n - len(label), n)
         status = paint(n, (W_, f"   {self.busy}" if self.busy else ""), (D_, f"   {os.getcwd()}"))
         left = [paint(n - len(label)) + (paint(len(label), (G_, label)) if label else ""), *view, paint(n),
@@ -209,7 +214,7 @@ class Screen:
             info += [(G_, t) for t in ["bash", "build_tool", "loop", *custom_tools()]]
             left = [l + paint(side, ("", "  "), info[i] if i < len(info) and info[i] else ("", ""), bg=234)
                     for i, l in enumerate(left)]
-        return left, len(view) + 4, 1 + cx
+        return left, len(view) + 3, 1 + cx
 
     def draw(self):
         W, H = shutil.get_terminal_size()
@@ -228,6 +233,14 @@ class Screen:
                 continue
             data = self.decoder.decode(os.read(self.fd, 4096))
             for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", data, re.S):
+                if k in ("\x1b[200~", "\x1b[201~"):
+                    self.pasting = k == "\x1b[200~"
+                    continue
+                if self.pasting:
+                    k = {"\r": "\n", "\t": "    "}.get(k, k)
+                    if k == "\n" or k[0] != "\x1b" and (k.isprintable() or k.isspace() or unicodedata.category(k[0]) in ("Mn", "Cf")):
+                        self.buf, self.pos = self.buf[:self.pos] + k + self.buf[self.pos:], self.pos + len(k)
+                    continue
                 items = self.matches()
                 if items and k in ("\x1b[A", "\x1b[B"):
                     self.sel = (self.sel + (1 if k == "\x1b[B" else -1)) % len(items)
@@ -257,6 +270,8 @@ class Screen:
                         self.toggle()
                     elif b in (64, 65):
                         self.scroll += 3 if b == 64 else -3
+                elif k in ("\x1b[A", "\x1b[B"):
+                    self.scroll += 1 if k == "\x1b[A" else -1
                 elif k == "\x1b[D":
                     self.pos = max(0, self.pos - 1)
                 elif k == "\x1b[C":
@@ -404,18 +419,8 @@ def llm(messages):
     STATS["out"] += u.get("completion_tokens", 0)
     return data["choices"][0]["message"]
 
-def unfinished(task):
-    """Why the agent may not stop yet: a requested file is missing or broken, or MH_CHECK fails."""
-    if re.search(r"(?i)\b(create|write|save)\b", task):
-        for f in set(re.findall(r"[\w./-]*\w\.(?:py|txt|json|md|sh|csv)\b", task)):
-            try:
-                text = Path(f).read_text(errors="replace")
-                if not text.strip():
-                    return f"{f} is empty"
-                if f.endswith(".py"):
-                    compile(text, f, "exec")
-            except (OSError, SyntaxError, ValueError) as e:
-                return f"{f}: {e}"
+def unfinished():
+    """Why the agent may not stop yet: MH_CHECK fails."""
     if os.environ.get("MH_CHECK"):
         code, out = run(os.environ["MH_CHECK"])
         if code:
@@ -423,7 +428,7 @@ def unfinished(task):
     return ""
 
 def agent(messages, sub=False):
-    task, nudges, seen = messages[-1]["content"], 0, {}
+    nudges, seen = 0, {}
     for _ in range(MAX_STEPS):
         if UI:
             UI.busy = "* Working…  (ctrl+c to interrupt)"
@@ -445,12 +450,13 @@ def agent(messages, sub=False):
                 emit("meta", f"Build · {MODEL} · {secs:.1f}s · {(STATS['out'] - before) / max(secs, 0.1):.1f} tok/s")
         calls = msg.get("tool_calls") or []
         if not calls:
-            why = "" if sub or nudges >= 3 else unfinished(task)
-            if why:
+            why = "" if sub else unfinished()
+            if why.startswith("check failed") and nudges >= 3:
+                raise RuntimeError("MH_CHECK still failing after 3 retries")
+            if why and nudges < 3:
                 nudges += 1
                 emit("meta", f"not done yet: {why.splitlines()[0]}")
-                messages.append({"role": "user", "content": f"[harness] Not done: {why}\nFix it with tools. "
-                                 "If no file or change is actually needed, say so."})
+                messages.append({"role": "user", "content": f"[harness] Not done: {why}\nFix it with tools."})
                 continue
             return msg.get("content") or ""
         done = 0
@@ -493,7 +499,7 @@ def reload_if_changed(before, history):
         env = {k: v for k, v in os.environ.items() if k != "MH_CHECK"}
         ok = subprocess.run([sys.executable, str(SELF), "say hello"], env=env, stdin=subprocess.DEVNULL,
                             capture_output=True, timeout=120).returncode == 0
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
         ok = False
     if not ok:
         SELF.write_bytes(before)
