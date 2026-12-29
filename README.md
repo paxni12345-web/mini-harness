@@ -1,2 +1,19 @@
-# mini-harness
-Tiny self-modifying AI harness CLI: bash, build_tool, loop
+# mini-harness (`mh`)
+
+A tiny AI harness with three tools: `bash`, `build_tool`, `loop`. The AI can edit its own source, system prompt and tools.
+
+## Install
+```bash
+curl -fsSL https://raw.githubusercontent.com/paxni12345-web/mini-harness/main/install.sh | bash
+```
+
+## Run
+```bash
+export MH_API_KEY=...          # any OpenAI-compatible API with tool calling
+export MH_MODEL=...            # model id from your provider
+export MH_BASE_URL=https://api.openai.com/v1   # optional
+mh
+```
+
+## Warning
+Commands run **without confirmation**, with your user's permissions. Run it in a container or VM, not on a machine with important data.
