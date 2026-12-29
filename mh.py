@@ -172,11 +172,16 @@ class Screen:
                 body += [paint(1) + paint(n - 2, (G_, "▌ "), (W_, l), bg=234) + paint(1)
                          for l in ["", *wrap(text, n - 5), ""]]
                 continue
-            style = {"ai": W_, "tool": W_ + ";1", "out": G_, "think": D_, "meta": D_, "error": W_ + ";7"}[kind]
+            if kind == "think":
+                lines = wrap(text, n - 4)
+                if len(lines) > 6:
+                    lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
+                body += [paint(n, (D_, " │ "), ("38;5;137;3", "" if i else l[:9]), (G_, l if i else l[9:]))
+                         for i, l in enumerate(lines)]
+                continue
+            style = {"ai": W_, "tool": W_ + ";1", "out": G_, "meta": D_, "error": W_ + ";7"}[kind]
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
             lines = wrap(text, n - len(rest) - 1)
-            if kind == "think" and len(lines) > 6:
-                lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
             body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), (style, l)) for i, l in enumerate(lines)]
         room = max(1, H - 7)
         self.scroll = max(0, min(self.scroll, len(body) - room))
@@ -428,8 +433,9 @@ def agent(messages, sub=False):
                 UI.busy = ""
         secs = time.time() - start
         messages.append({k: v for k, v in msg.items() if v is not None})
-        if msg.get("reasoning_content"):
-            emit("think", "Thought: " + msg["reasoning_content"])
+        thought = msg.get("reasoning_content") or msg.get("reasoning")
+        if thought:
+            emit("think", "Thinking: " + thought)
         if msg.get("content"):
             emit("ai", msg["content"])
             if UI and not msg.get("tool_calls"):
