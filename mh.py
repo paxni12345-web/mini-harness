@@ -24,7 +24,7 @@ Only answer when asked a question; do not create files nobody asked for.
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
 UI = None
 W_, G_, D_ = "38;5;231", "38;5;245", "38;5;240"
@@ -39,8 +39,37 @@ LOGO = """\
 COMMANDS = [("/exit", "Exit the app"), ("/help", "Help"), ("/loop", "Repeat until check passes: <check> :: <goal>"),
             ("/new", "New session"), ("/side", "Show/hide side panel")]
 
+def markdown(text):
+    """**bold**, `code`, # headings and - lists, using zero-width private-use toggles."""
+    out, fence = [], False
+    for line in str(text).split("\n"):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            continue
+        if not fence:
+            line = re.sub(r"^#{1,6}\s+(.*)", "\ue000\\1\ue000", line)
+            line = re.sub(r"^(\s*)[-*]\s+", "\\1• ", line)
+            line = re.sub(r"\*\*(.+?)\*\*", "\ue000\\1\ue000", line)
+            line = re.sub(r"`([^`]+)`", "\ue001\\1\ue001", line)
+        out.append(line)
+    return "\n".join(out)
+
+def styled(lines, base):
+    """Turn the toggles back into (style, text) segments, carrying state across wrapped lines."""
+    bold = code = False
+    for line in lines:
+        segs = []
+        for part in re.split("([\ue000\ue001])", line):
+            if part == "\ue000":
+                bold = not bold
+            elif part == "\ue001":
+                code = not code
+            elif part:
+                segs.append((G_ if code else base + ";1" if bold else base, part))
+        yield segs
+
 def cw(c):
-    if unicodedata.category(c) in ("Mn", "Me", "Cf"):
+    if unicodedata.category(c) in ("Mn", "Me", "Cf", "Co"):
         return 0
     return 2 if unicodedata.east_asian_width(c) in "WF" else 1
 
@@ -230,8 +259,8 @@ class Screen:
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
             if kind == "tool" and self.since and index == len(self.log) - 1:
                 first = " ● " if frame % 6 < 3 else " ○ "
-            lines = wrap(text, n - len(rest) - 1)
-            body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), (style, l)) for i, l in enumerate(lines)]
+            lines = wrap(markdown(text) if kind == "ai" else text, n - len(rest) - 1)
+            body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), *segs) for i, segs in enumerate(styled(lines, style))]
         room = max(1, H - 8)
         if self.scroll > 0 and len(body) > self.rows:
             self.scroll += len(body) - self.rows
