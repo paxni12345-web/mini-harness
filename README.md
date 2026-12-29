@@ -17,3 +17,5 @@ mh
 
 ## Warning
 Commands run **without confirmation**, with your user's permissions. Run it in a container or VM, not on a machine with important data.
+
+Set `MH_CONTEXT=128000` (your model context size) to show the context usage bar.

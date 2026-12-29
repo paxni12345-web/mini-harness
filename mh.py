@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """mh - a tiny self-modifying AI harness: bash, build_tool, loop."""
-import json, os, re, subprocess, sys, urllib.request
+import codecs, json, os, re, select, shutil, subprocess, sys, termios, time, tty
+import unicodedata, urllib.error, urllib.request
 from pathlib import Path
 
 SELF = Path(__file__).resolve()
@@ -10,6 +11,7 @@ URL = os.environ.get("MH_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 MODEL = os.environ.get("MH_MODEL", "")
 KEY = os.environ.get("MH_API_KEY", "")
 MAX_STEPS = int(os.environ.get("MH_MAX_STEPS", "50"))
+CONTEXT = int(os.environ.get("MH_CONTEXT", "0"))
 
 DEFAULT_SYSTEM = """You are mh, an agent that owns its harness. Act, verify, be brief.
 - Your source: {self}
@@ -17,6 +19,210 @@ DEFAULT_SYSTEM = """You are mh, an agent that owns its harness. Act, verify, be 
 - Your tools: {tools}
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
+
+VERSION = "0.2.0"
+STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
+UI = None
+W_, G_, D_ = "38;5;231", "38;5;245", "38;5;240"
+FONT = {"m": ("█▀▄▀█", "█ ▀ █", "▀   ▀"), "i": ("▀", "█", "▀"), "n": ("█▀▀▄", "█  █", "▀  ▀"),
+        "h": ("█▄▄ ", "█  █", "▀  ▀"), "a": ("▄▀▀▄", "█▀▀█", "▀  ▀"), "r": ("█▀▀▄", "█▀█▀", "▀  ▀"),
+        "e": ("█▀▀▀", "█▀▀ ", "▀▀▀▀"), "s": ("▄▀▀▀", " ▀▀▄", "▀▀▀ ")}
+
+def cw(c):
+    if unicodedata.category(c) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+def width(s):
+    return sum(map(cw, s))
+
+def clean(s):
+    s = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", str(s)).replace("\t", "    ")
+    return "".join(c for c in s if c == "\n" or unicodedata.category(c) != "Cc")
+
+def wrap(s, n):
+    out = []
+    for line in clean(s).split("\n"):
+        cur, used = "", 0
+        for c in line:
+            if used + cw(c) > n:
+                cut = cur.rfind(" ")
+                head, cur = (cur[:cut], cur[cut + 1:]) if cut > n // 2 else (cur, "")
+                out.append(head)
+                used = width(cur)
+            cur += c
+            used += cw(c)
+        out.append(cur)
+    return out
+
+def paint(n, *segs, bg=16):
+    text, left = "", n
+    for style, s in segs:
+        part = ""
+        for c in s:
+            if cw(c) > left:
+                break
+            part += c
+            left -= cw(c)
+        text += f"\033[0;48;5;{bg};{style}m{part}"
+    return text + f"\033[0;48;5;{bg}m{' ' * left}\033[0m"
+
+class Screen:
+    def __init__(self):
+        self.log, self.buf, self.pos, self.scroll, self.busy = [], "", 0, 0, ""
+        self.side = not (HOME / "side_off").exists()
+        self.button = range(0)
+        self.fd = sys.stdin.fileno()
+        self.old = termios.tcgetattr(self.fd)
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        tty.setcbreak(self.fd)
+        sys.stdout.write("\033[?1049h\033[2J\033[?1000h\033[?1006h")
+
+    def close(self):
+        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+        sys.stdout.write("\033[?1000l\033[?1006l\033[0m\033[?25h\033[?1049l")
+        sys.stdout.flush()
+
+    def toggle(self):
+        self.side = not self.side
+        flag = HOME / "side_off"
+        flag.unlink(missing_ok=True) if self.side else flag.touch()
+        self.draw()
+
+    def add(self, kind, text):
+        self.log.append((kind, text))
+        self.scroll = 0
+        self.draw()
+
+    def box(self, n):
+        room = n - 4
+        start = 0
+        while width(self.buf[start:self.pos]) > room - 1:
+            start += 1
+        text = self.buf[start:] or 'Ask anything... "Fix broken tests"'
+        bar = (W_, "▌ ")
+        rows = [paint(n, bar, bg=234),
+                paint(n, bar, (W_ if self.buf else D_, text), bg=234),
+                paint(n, bar, bg=234),
+                paint(n, bar, (W_ + ";1", "Build"), (D_, " · "), (W_, MODEL), (D_, " · " + URL.split("/")[2]), bg=234)]
+        return rows, 2 + width(self.buf[start:self.pos])
+
+    def home(self, W, H):
+        rows = [paint(W) for _ in range(H)]
+        n = min(72, W - 4)
+        x = (W - n) // 2
+        def put(y, *segs):
+            if 0 <= y < H:
+                total = sum(width(s) for _, s in segs)
+                rows[y] = paint(W, ("", " " * max(0, (W - total) // 2)), *segs)
+        top = max(1, H // 2 - 7)
+        words = [[" ".join(FONT[c][r] for c in w) for r in range(3)] for w in ("mini", "harness")]
+        for r in range(3):
+            if W > width(words[0][0] + words[1][0]) + 4:
+                put(top + r, (G_, words[0][r]), ("", "   "), (W_, words[1][r]))
+        if W <= width(words[0][0] + words[1][0]) + 4:
+            put(top + 1, (W_ + ";1", "mini harness"))
+        box, cx = self.box(n)
+        for i, line in enumerate(box):
+            y = top + 5 + i
+            if y < H:
+                rows[y] = paint(x) + line + paint(W - x - n)
+        put(top + 10, (W_ + ";1", "/help"), (G_, " commands   "), (W_ + ";1", "ctrl+c"), (G_, " exit"))
+        put(top + 13, (W_, "● Tip "), (G_, "/loop <check> :: <goal> repeats until the check passes"))
+        rows[-1] = paint(W - len(VERSION) - 2, (D_, " " + os.getcwd())) + paint(len(VERSION) + 2, (D_, VERSION))
+        return rows, top + 7, x + cx
+
+    def chat(self, W, H):
+        side = 30 if self.side and W >= 90 else 0
+        n = W - side
+        body = []
+        for kind, text in self.log:
+            if kind == "user":
+                body += [paint(n)] + [paint(n, (W_, " ▌ " + l), bg=234) for l in ["", *wrap(text, n - 5), ""]]
+            else:
+                style = {"ai": W_, "tool": W_ + ";1", "out": D_, "think": G_, "meta": G_, "error": W_ + ";7"}[kind]
+                lines = wrap(text, n - 6)
+                if kind in ("out", "think") and len(lines) > 6:
+                    lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
+                body += [paint(n)] * (kind != "out") + [paint(n, ("", "   "), (style, l)) for l in lines]
+        room = max(1, H - 7)
+        self.scroll = max(0, min(self.scroll, len(body) - room))
+        end = len(body) - self.scroll
+        view = body[max(0, end - room):end]
+        view += [paint(n)] * (room - len(view))
+        title = next((t for k, t in self.log if k == "user"), "new session")
+        box, cx = self.box(n - 2)
+        label = (" [× hide] " if side else " [≡ info] ") if W >= 90 else ""
+        self.button = range(n - len(label), n)
+        status = paint(n, (W_, f" {self.busy}" if self.busy else ""), (D_, f"  {os.getcwd()}"))
+        head_bar = paint(n - len(label), (W_ + ";1", "  " + clean(title).replace("\n", " ")), bg=235)
+        left = [head_bar + (paint(len(label), (W_ + ";7", label)) if label else ""), *view, paint(n),
+                *[paint(1) + b + paint(1) for b in box], status]
+        if side:
+            def head(t): return (W_ + ";1;4", t)
+            info = [None, head("Context"), (G_, f"{STATS['ctx']:,} tokens")]
+            if CONTEXT:
+                used = min(1, STATS["ctx"] / CONTEXT)
+                info += [(G_, f"{used:.0%} used"), (W_, "█" * int(used * 26) + "·" * (26 - int(used * 26)))]
+            info += [None, head("Usage"), (G_, f"Tokens in:  {STATS['in']:,}"), (G_, f"Tokens out: {STATS['out']:,}"),
+                     (G_, f"Requests:   {STATS['req']:,}"), None, head("Model"), (G_, MODEL), None, head("Tools")]
+            info += [(G_, t) for t in ["bash", "build_tool", "loop", *custom_tools()]]
+            left = [l + paint(side, ("", "  "), info[i] if i < len(info) and info[i] else ("", ""), bg=233)
+                    for i, l in enumerate(left)]
+        return left, len(view) + 4, 1 + cx
+
+    def draw(self):
+        W, H = shutil.get_terminal_size()
+        rows, y, x = (self.chat if self.log else self.home)(max(W, 30), max(H, 12))
+        sys.stdout.write("\033[?25l" + "".join(f"\033[{i + 1};1H{r}" for i, r in enumerate(rows[:H]))
+                         + f"\033[{y + 1};{x + 1}H\033[?25h")
+        sys.stdout.flush()
+
+    def read(self):
+        size = None
+        while True:
+            if shutil.get_terminal_size() != size:
+                size = shutil.get_terminal_size()
+                self.draw()
+            if not select.select([self.fd], [], [], 0.3)[0]:
+                continue
+            data = self.decoder.decode(os.read(self.fd, 4096))
+            for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", data, re.S):
+                if k in ("\r", "\n"):
+                    text, self.buf, self.pos = self.buf.strip(), "", 0
+                    if text:
+                        return text
+                elif k in ("\x7f", "\b") and self.pos:
+                    self.buf, self.pos = self.buf[:self.pos - 1] + self.buf[self.pos:], self.pos - 1
+                elif k == "\x15":
+                    self.buf, self.pos = "", 0
+                elif k == "\x04" and not self.buf:
+                    raise EOFError
+                elif k == "\x02":
+                    self.toggle()
+                elif k.startswith("\x1b[<"):
+                    b, x, y = map(int, k[3:-1].split(";"))
+                    if b == 0 and k[-1] == "M" and y == 1 and self.log and x - 1 in self.button:
+                        self.toggle()
+                    elif b in (64, 65):
+                        self.scroll += 3 if b == 64 else -3
+                elif k == "\x1b[D":
+                    self.pos = max(0, self.pos - 1)
+                elif k == "\x1b[C":
+                    self.pos = min(len(self.buf), self.pos + 1)
+                elif k == "\x1b[5~":
+                    self.scroll += 5
+                elif k == "\x1b[6~":
+                    self.scroll -= 5
+                elif k.isprintable() or unicodedata.category(k[0]) in ("Mn", "Cf"):
+                    self.buf, self.pos = self.buf[:self.pos] + k + self.buf[self.pos:], self.pos + len(k)
+            self.draw()
+
+def emit(kind, text):
+    if UI:
+        UI.add(kind, text)
+    else:
+        print(text)
 
 def schema(name, desc, props, required):
     return {"type": "function", "function": {"name": name, "description": desc,
@@ -59,7 +265,7 @@ def custom_tools():
             d = json.loads(meta.read_text())
             found[d["name"]] = d
         except Exception as e:
-            print(f"[bad tool {meta.name}: {e}]")
+            emit("error", f"bad tool {meta.name}: {e}")
     return found
 
 def build_tool(name, description, parameters, code):
@@ -81,7 +287,7 @@ def loop(goal, check, max_rounds=5):
             return f"check passed after {n} round(s)\n{out}"
         if n == max_rounds:
             break
-        print(f"\n[loop round {n + 1}/{max_rounds}]")
+        emit("meta", f"loop round {n + 1}/{max_rounds}")
         prompt = (f"Goal: {goal}\nDone when this exits 0: {check}\n"
                   f"Current check output:\n{out}\nPrevious round notes:\n{last}")
         last = agent([{"role": "user", "content": prompt}], sub=True)
@@ -112,16 +318,35 @@ def llm(messages):
                                   "Authorization": f"Bearer {KEY}"})
     try:
         with urllib.request.urlopen(req, timeout=600) as r:
-            return json.load(r)["choices"][0]["message"]
+            data = json.load(r)
+            u = data.get("usage") or {}
+            STATS["req"] += 1
+            STATS["ctx"] = u.get("prompt_tokens", 0)
+            STATS["in"] += u.get("prompt_tokens", 0)
+            STATS["out"] += u.get("completion_tokens", 0)
+            return data["choices"][0]["message"]
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}")
 
 def agent(messages, sub=False):
     for _ in range(MAX_STEPS):
-        msg = llm(messages)
+        if UI:
+            UI.busy = "● working...  ctrl+c to interrupt"
+            UI.draw()
+        start, before = time.time(), STATS["out"]
+        try:
+            msg = llm(messages)
+        finally:
+            if UI:
+                UI.busy = ""
+        secs = time.time() - start
         messages.append({k: v for k, v in msg.items() if v is not None})
+        if msg.get("reasoning_content"):
+            emit("think", "Thought: " + msg["reasoning_content"])
         if msg.get("content"):
-            print(msg["content"])
+            emit("ai", msg["content"])
+            if UI:
+                emit("meta", f"Build · {MODEL} · {secs:.1f}s · {(STATS['out'] - before) / max(secs, 0.1):.1f} tok/s")
         calls = msg.get("tool_calls") or []
         if not calls:
             return msg.get("content") or ""
@@ -131,8 +356,10 @@ def agent(messages, sub=False):
                 name = c["function"]["name"]
                 try:
                     args = json.loads(c["function"]["arguments"] or "{}")
-                    print(f"\033[36m> {name}\033[0m {str(args.get('command', args.get('goal', args.get('name', ''))))[:200]}")
+                    emit("tool", f"> {name} {str(args.get('command', args.get('goal', args.get('name', ''))))[:200]}")
                     result = call(name, args, sub)
+                    if UI:
+                        emit("out", result[:2000])
                 except Exception as e:
                     result = f"error: {e}"
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
@@ -150,11 +377,12 @@ def reload_if_changed(before, history):
         compile(now, str(SELF), "exec")
     except SyntaxError as e:
         SELF.write_bytes(before)
-        print(f"[self-edit had a syntax error, rolled back: {e}]")
+        emit("error", f"self-edit had a syntax error, rolled back: {e}")
         return
     SELF.with_suffix(".py.bak").write_bytes(before)
     SESSION.write_text(json.dumps(history))
-    print("[harness changed, reloading]")
+    if UI:
+        UI.close()
     os.execv(sys.executable, [sys.executable, str(SELF), "--resume"])
 
 def main():
@@ -167,28 +395,58 @@ def main():
     resume = args[:1] == ["--resume"]
     history = json.loads(SESSION.read_text()) if resume and SESSION.exists() else []
     once = " ".join(args) if args and not resume else None
-    if not once:
-        print(f"mh · {MODEL} · /loop <check> :: <goal> · /new · /exit")
+    global UI
+    if not once and sys.stdin.isatty() and sys.stdout.isatty():
+        UI = Screen()
+        for m in history:
+            if m["role"] in ("user", "assistant") and m.get("content"):
+                UI.log.append(("user" if m["role"] == "user" else "ai", m["content"]))
+    try:
+        repl(once, history)
+    finally:
+        if UI:
+            UI.close()
+
+def repl(once, history):
     while True:
         before = SELF.read_bytes()
         try:
-            text = once or input("\n> ").strip()
+            text = once or (UI.read() if UI else input("\n> ").strip())
             if text == "/exit":
                 break
             if text == "/new":
                 history.clear()
+                if UI:
+                    UI.log.clear()
+                    STATS.update({"ctx": 0, "in": 0, "out": 0, "req": 0})
+                    UI.draw()
+            elif text == "/side":
+                if UI:
+                    UI.toggle()
+            elif text == "/help":
+                emit("meta", "/new  clear session\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
             elif text.startswith("/loop "):
                 check, sep, goal = text[6:].partition("::")
-                print(loop(goal.strip(), check.strip()) if sep else "usage: /loop <check> :: <goal>")
+                if UI:
+                    UI.add("user", text)
+                emit("meta", loop(goal.strip(), check.strip()) if sep else "usage: /loop <check> :: <goal>")
             elif text:
+                if UI:
+                    UI.add("user", text)
                 history.append({"role": "user", "content": text})
                 agent(history)
         except EOFError:
             break
         except KeyboardInterrupt:
-            print("\n[interrupted]")
+            if once or not UI or not UI.log and not UI.buf:
+                break
+            if UI.buf:
+                UI.buf, UI.pos = "", 0
+                UI.draw()
+            else:
+                emit("meta", "interrupted (/exit to quit)")
         except Exception as e:
-            print(f"[error] {e}")
+            emit("error", f"error: {e}")
         if once:
             break
         reload_if_changed(before, history)
