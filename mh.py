@@ -176,7 +176,7 @@ class Screen:
                 lines = wrap(text, n - 4)
                 if len(lines) > 6:
                     lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
-                body += [paint(n, (D_, " │ "), ("38;5;137;3", "" if i else l[:9]), (G_, l if i else l[9:]))
+                body += [paint(n, (D_, " │ "), (G_ + ";3", "" if i else l[:9]), (G_, l if i else l[9:]))
                          for i, l in enumerate(lines)]
                 continue
             style = {"ai": W_, "tool": W_ + ";1", "out": G_, "meta": D_, "error": W_ + ";7"}[kind]
