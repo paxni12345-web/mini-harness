@@ -20,13 +20,20 @@ DEFAULT_SYSTEM = """You are mh, an agent that owns its harness. Act, verify, be 
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
 
-VERSION = "0.2.0"
+VERSION = "0.7.0"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
 UI = None
 W_, G_, D_ = "38;5;231", "38;5;245", "38;5;240"
-FONT = {"m": ("█▀▄▀█", "█ ▀ █", "▀   ▀"), "i": ("▀", "█", "▀"), "n": ("█▀▀▄", "█  █", "▀  ▀"),
-        "h": ("█▄▄ ", "█  █", "▀  ▀"), "a": ("▄▀▀▄", "█▀▀█", "▀  ▀"), "r": ("█▀▀▄", "█▀█▀", "▀  ▀"),
-        "e": ("█▀▀▀", "█▀▀ ", "▀▀▀▀"), "s": ("▄▀▀▀", " ▀▀▄", "▀▀▀ ")}
+LOGO = """\
+██╗  ██╗ █████╗ ██████╗ ███╗   ██╗███████╗███████╗███████╗
+██║  ██║██╔══██╗██╔══██╗████╗  ██║██╔════╝██╔════╝██╔════╝
+███████║███████║██████╔╝██╔██╗ ██║█████╗  ███████╗███████╗
+██╔══██║██╔══██║██╔══██╗██║╚██╗██║██╔══╝  ╚════██║╚════██║
+██║  ██║██║  ██║██║  ██║██║ ╚████║███████╗███████║███████║
+╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝╚══════╝""".split("\n")
+
+COMMANDS = [("/exit", "Exit the app"), ("/help", "Help"), ("/loop", "Repeat until check passes: <check> :: <goal>"),
+            ("/new", "New session"), ("/side", "Show/hide side panel")]
 
 def cw(c):
     if unicodedata.category(c) in ("Mn", "Me", "Cf"):
@@ -72,6 +79,7 @@ class Screen:
         self.log, self.buf, self.pos, self.scroll, self.busy = [], "", 0, 0, ""
         self.side = not (HOME / "side_off").exists()
         self.button = range(0)
+        self.sel = 0
         self.fd = sys.stdin.fileno()
         self.old = termios.tcgetattr(self.fd)
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -94,13 +102,26 @@ class Screen:
         self.scroll = 0
         self.draw()
 
+    def matches(self):
+        return [c for c in COMMANDS if c[0].startswith(self.buf)] if self.buf.startswith("/") else []
+
+    def menu(self, n):
+        items = self.matches()
+        self.sel %= max(1, len(items))
+        rows = []
+        for i, (cmd, desc) in enumerate(items):
+            on = i == self.sel
+            rows.append(paint(n, (G_, "▌ "), (W_ + ";1" if on else W_, f"{cmd:<10}"),
+                              (W_ if on else G_, desc), bg=238 if on else 234))
+        return rows
+
     def box(self, n):
         room = n - 4
         start = 0
         while width(self.buf[start:self.pos]) > room - 1:
             start += 1
         text = self.buf[start:] or 'Ask anything... "Fix broken tests"'
-        bar = (W_, "▌ ")
+        bar = (G_, "▌ ")
         rows = [paint(n, bar, bg=234),
                 paint(n, bar, (W_ if self.buf else D_, text), bg=234),
                 paint(n, bar, bg=234),
@@ -115,36 +136,48 @@ class Screen:
             if 0 <= y < H:
                 total = sum(width(s) for _, s in segs)
                 rows[y] = paint(W, ("", " " * max(0, (W - total) // 2)), *segs)
-        top = max(1, H // 2 - 7)
-        words = [[" ".join(FONT[c][r] for c in w) for r in range(3)] for w in ("mini", "harness")]
-        for r in range(3):
-            if W > width(words[0][0] + words[1][0]) + 4:
-                put(top + r, (G_, words[0][r]), ("", "   "), (W_, words[1][r]))
-        if W <= width(words[0][0] + words[1][0]) + 4:
-            put(top + 1, (W_ + ";1", "mini harness"))
+        big = W >= len(LOGO[0]) + 4 and H >= 22
+        head = len(LOGO) if big else 1
+        top = max(0, (H - head - 11) // 2)
+        if big:
+            for r, line in enumerate(LOGO):
+                face = f"38;5;{(231, 255, 253, 251, 249, 240)[r]}"
+                put(top + r, *((face if c == "█" else D_, c) for c in line))
+        else:
+            put(top, (W_ + ";1", "harness"))
+        top += head + 1
         box, cx = self.box(n)
         for i, line in enumerate(box):
-            y = top + 5 + i
+            y = top + i
             if y < H:
                 rows[y] = paint(x) + line + paint(W - x - n)
-        put(top + 10, (W_ + ";1", "/help"), (G_, " commands   "), (W_ + ";1", "ctrl+c"), (G_, " exit"))
-        put(top + 13, (W_, "● Tip "), (G_, "/loop <check> :: <goal> repeats until the check passes"))
+        menu = self.menu(n)
+        for i, line in enumerate(menu):
+            y = top - len(menu) + i
+            if y >= 0:
+                rows[y] = paint(x) + line + paint(W - x - n)
+        put(top + 5, (W_ + ";1", "/help"), (G_, " commands   "), (W_ + ";1", "ctrl+c"), (G_, " exit"))
+        put(top + 7, (W_, "● Tip "), (G_, "/loop <check> :: <goal> repeats until the check passes"))
         rows[-1] = paint(W - len(VERSION) - 2, (D_, " " + os.getcwd())) + paint(len(VERSION) + 2, (D_, VERSION))
-        return rows, top + 7, x + cx
+        return rows, top + 1, x + cx
 
     def chat(self, W, H):
         side = 30 if self.side and W >= 90 else 0
         n = W - side
         body = []
         for kind, text in self.log:
+            if kind != "out":
+                body.append(paint(n))
             if kind == "user":
-                body += [paint(n)] + [paint(n, (W_, " ▌ " + l), bg=234) for l in ["", *wrap(text, n - 5), ""]]
-            else:
-                style = {"ai": W_, "tool": W_ + ";1", "out": D_, "think": G_, "meta": G_, "error": W_ + ";7"}[kind]
-                lines = wrap(text, n - 6)
-                if kind in ("out", "think") and len(lines) > 6:
-                    lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
-                body += [paint(n)] * (kind != "out") + [paint(n, ("", "   "), (style, l)) for l in lines]
+                body += [paint(1) + paint(n - 2, (W_ if i == 0 else G_, "> " if i == 0 else "  "), (W_, l), bg=234) + paint(1)
+                         for i, l in enumerate(wrap(text, n - 5))]
+                continue
+            style = {"ai": W_, "tool": W_ + ";1", "out": G_, "think": D_, "meta": D_, "error": W_ + ";7"}[kind]
+            first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
+            lines = wrap(text, n - len(rest) - 1)
+            if kind == "think" and len(lines) > 6:
+                lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
+            body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), (style, l)) for i, l in enumerate(lines)]
         room = max(1, H - 7)
         self.scroll = max(0, min(self.scroll, len(body) - room))
         end = len(body) - self.scroll
@@ -154,12 +187,15 @@ class Screen:
         box, cx = self.box(n - 2)
         label = (" [× hide] " if side else " [≡ info] ") if W >= 90 else ""
         self.button = range(n - len(label), n)
-        status = paint(n, (W_, f" {self.busy}" if self.busy else ""), (D_, f"  {os.getcwd()}"))
-        head_bar = paint(n - len(label), (W_ + ";1", "  " + clean(title).replace("\n", " ")), bg=235)
-        left = [head_bar + (paint(len(label), (W_ + ";7", label)) if label else ""), *view, paint(n),
+        status = paint(n, (W_, f"   {self.busy}" if self.busy else ""), (D_, f"   {os.getcwd()}"))
+        head_bar = paint(n - len(label), (W_ + ";1", "   " + clean(title).replace("\n", " ")), bg=234)
+        left = [head_bar + (paint(len(label), (G_, label), bg=234) if label else ""), *view, paint(n),
                 *[paint(1) + b + paint(1) for b in box], status]
+        menu = self.menu(n - 2)[-(len(view) + 1):]
+        for i, line in enumerate(menu):
+            left[len(view) + 2 - len(menu) + i] = paint(1) + line + paint(1)
         if side:
-            def head(t): return (W_ + ";1;4", t)
+            def head(t): return (W_ + ";1", t)
             info = [None, head("Context"), (G_, f"{STATS['ctx']:,} tokens")]
             if CONTEXT:
                 used = min(1, STATS["ctx"] / CONTEXT)
@@ -167,7 +203,7 @@ class Screen:
             info += [None, head("Usage"), (G_, f"Tokens in:  {STATS['in']:,}"), (G_, f"Tokens out: {STATS['out']:,}"),
                      (G_, f"Requests:   {STATS['req']:,}"), None, head("Model"), (G_, MODEL), None, head("Tools")]
             info += [(G_, t) for t in ["bash", "build_tool", "loop", *custom_tools()]]
-            left = [l + paint(side, ("", "  "), info[i] if i < len(info) and info[i] else ("", ""), bg=233)
+            left = [l + paint(side, ("", "  "), info[i] if i < len(info) and info[i] else ("", ""), bg=234)
                     for i, l in enumerate(left)]
         return left, len(view) + 4, 1 + cx
 
@@ -188,7 +224,18 @@ class Screen:
                 continue
             data = self.decoder.decode(os.read(self.fd, 4096))
             for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", data, re.S):
-                if k in ("\r", "\n"):
+                items = self.matches()
+                if items and k in ("\x1b[A", "\x1b[B"):
+                    self.sel = (self.sel + (1 if k == "\x1b[B" else -1)) % len(items)
+                elif items and (k == "\t" or k in ("\r", "\n") and items[self.sel % len(items)][0] == "/loop"):
+                    self.buf = items[self.sel % len(items)][0] + " "
+                    self.pos = len(self.buf)
+                elif items and k == "\x1b":
+                    self.buf, self.pos = "", 0
+                elif k in ("\r", "\n"):
+                    if items:
+                        self.buf = items[self.sel % len(items)][0]
+                    self.sel = 0
                     text, self.buf, self.pos = self.buf.strip(), "", 0
                     if text:
                         return text
@@ -217,6 +264,23 @@ class Screen:
                 elif k.isprintable() or unicodedata.category(k[0]) in ("Mn", "Cf"):
                     self.buf, self.pos = self.buf[:self.pos] + k + self.buf[self.pos:], self.pos + len(k)
             self.draw()
+
+def title(name, args):
+    arg = args.get("command", args.get("goal", args.get("name")))
+    if arg is None:
+        arg = ", ".join(f"{k}={v}" for k, v in args.items())
+    arg = " ".join(str(arg).split())
+    return f"{name}({arg[:120]}{'…' if len(arg) > 120 else ''})"
+
+def summary(result, secs):
+    head, _, rest = result.partition("\n")
+    if not head.startswith("exit "):
+        head, rest = "", result
+    lines = [l for l in rest.split("\n") if l.strip()]
+    status = "Failed" if result.startswith("error") or head not in ("", "exit 0") else "Done"
+    info = " · ".join(filter(None, [head, f"{secs:.1f}s", f"{len(lines)} line{'s' * (len(lines) != 1)}"]))
+    more = [f"… +{len(lines) - 3} lines"] if len(lines) > 3 else []
+    return "\n".join([f"{status} ({info})", *(l[:200] for l in lines[:3]), *more])
 
 def emit(kind, text):
     if UI:
@@ -331,7 +395,7 @@ def llm(messages):
 def agent(messages, sub=False):
     for _ in range(MAX_STEPS):
         if UI:
-            UI.busy = "● working...  ctrl+c to interrupt"
+            UI.busy = "* Working…  (ctrl+c to interrupt)"
             UI.draw()
         start, before = time.time(), STATS["out"]
         try:
@@ -345,7 +409,7 @@ def agent(messages, sub=False):
             emit("think", "Thought: " + msg["reasoning_content"])
         if msg.get("content"):
             emit("ai", msg["content"])
-            if UI:
+            if UI and not msg.get("tool_calls"):
                 emit("meta", f"Build · {MODEL} · {secs:.1f}s · {(STATS['out'] - before) / max(secs, 0.1):.1f} tok/s")
         calls = msg.get("tool_calls") or []
         if not calls:
@@ -356,12 +420,14 @@ def agent(messages, sub=False):
                 name = c["function"]["name"]
                 try:
                     args = json.loads(c["function"]["arguments"] or "{}")
-                    emit("tool", f"> {name} {str(args.get('command', args.get('goal', args.get('name', ''))))[:200]}")
+                    emit("tool", title(name, args))
+                    began = time.time()
                     result = call(name, args, sub)
                     if UI:
-                        emit("out", result[:2000])
+                        emit("out", summary(result, time.time() - began))
                 except Exception as e:
                     result = f"error: {e}"
+                    emit("error", result)
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
                 done += 1
         finally:  # keep history valid if interrupted
