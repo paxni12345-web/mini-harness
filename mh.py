@@ -71,7 +71,7 @@ def paint(n, *segs, bg=16):
                 break
             part += c
             left -= cw(c)
-        text += f"\033[0;48;5;{bg};{style}m{part}"
+        text += f"\033[0;48;5;{bg}{';' if style else ''}{style}m{part}"
     return text + f"\033[0;48;5;{bg}m{' ' * left}\033[0m"
 
 class Screen:
