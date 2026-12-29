@@ -10,6 +10,7 @@ TOOLS, SYSTEM, SESSION = HOME / "tools", HOME / "system.md", HOME / "session.jso
 URL = os.environ.get("MH_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 MODEL = os.environ.get("MH_MODEL", "")
 KEY = os.environ.get("MH_API_KEY", "")
+EFFORT = os.environ.get("MH_EFFORT", "")  # reasoning_effort, e.g. low, high, xhigh
 MAX_STEPS = int(os.environ.get("MH_MAX_STEPS", "50"))
 CONTEXT = int(os.environ.get("MH_CONTEXT", "0"))
 
@@ -125,7 +126,7 @@ class Screen:
         rows = [paint(n, bar, bg=234),
                 paint(n, bar, (W_ if self.buf else D_, text), bg=234),
                 paint(n, bar, bg=234),
-                paint(n, bar, (W_ + ";1", "Build"), (D_, " · "), (W_, MODEL), (D_, " · " + URL.split("/")[2]), bg=234)]
+                paint(n, bar, (W_ + ";1", "Build"), (D_, " · "), (W_, MODEL), (W_, f" · {EFFORT}" if EFFORT else ""), (D_, " · " + URL.split("/")[2]), bg=234)]
         return rows, 2 + width(self.buf[start:self.pos])
 
     def home(self, W, H):
@@ -380,6 +381,8 @@ def llm(messages):
                            t["parameters"].get("required", [])) for t in custom_tools().values()]
     body = {"model": MODEL, "tools": tools,
             "messages": [{"role": "system", "content": system}] + messages}
+    if EFFORT:
+        body["reasoning_effort"] = EFFORT
     req = urllib.request.Request(f"{URL}/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json",
                                   "Authorization": f"Bearer {KEY}"})
