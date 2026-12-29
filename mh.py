@@ -380,17 +380,23 @@ def llm(messages):
     req = urllib.request.Request(f"{URL}/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json",
                                   "Authorization": f"Bearer {KEY}"})
-    try:
-        with urllib.request.urlopen(req, timeout=600) as r:
-            data = json.load(r)
-            u = data.get("usage") or {}
-            STATS["req"] += 1
-            STATS["ctx"] = u.get("prompt_tokens", 0)
-            STATS["in"] += u.get("prompt_tokens", 0)
-            STATS["out"] += u.get("completion_tokens", 0)
-            return data["choices"][0]["message"]
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}")
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                data = json.load(r)
+            break
+        except OSError as e:  # retry network errors, 429 and 5xx
+            code = getattr(e, "code", 0)
+            if attempt == 3 or (code and code != 429 and code < 500):
+                detail = e.read().decode(errors="replace")[:500] if code else e
+                raise RuntimeError(f"HTTP {code}: {detail}" if code else f"network: {detail}")
+            time.sleep(2 ** attempt)
+    u = data.get("usage") or {}
+    STATS["req"] += 1
+    STATS["ctx"] = u.get("prompt_tokens", 0)
+    STATS["in"] += u.get("prompt_tokens", 0)
+    STATS["out"] += u.get("completion_tokens", 0)
+    return data["choices"][0]["message"]
 
 def agent(messages, sub=False):
     for _ in range(MAX_STEPS):
@@ -513,6 +519,8 @@ def repl(once, history):
                 emit("meta", "interrupted (/exit to quit)")
         except Exception as e:
             emit("error", f"error: {e}")
+            if once:
+                sys.exit(1)
         if once:
             break
         reload_if_changed(before, history)
