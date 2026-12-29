@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mh - a tiny self-modifying AI harness: bash, build_tool, loop."""
-import codecs, json, os, re, select, shutil, subprocess, sys, termios, time, tty
+import codecs, contextlib, functools, json, os, re, select, shutil, subprocess, sys, termios, threading, time, tty
 import unicodedata, urllib.error, urllib.request
 from pathlib import Path
 
@@ -24,7 +24,7 @@ Only answer when asked a question; do not create files nobody asked for.
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
 
-VERSION = "0.7.3"
+VERSION = "0.8.0"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
 UI = None
 W_, G_, D_ = "38;5;231", "38;5;245", "38;5;240"
@@ -51,6 +51,7 @@ def clean(s):
     s = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", str(s)).replace("\t", "    ")
     return "".join(c for c in s if c == "\n" or unicodedata.category(c) != "Cc")
 
+@functools.lru_cache(maxsize=512)
 def wrap(s, n):
     out = []
     for line in clean(s).split("\n"):
@@ -84,6 +85,8 @@ class Screen:
         self.side = not (HOME / "side_off").exists()
         self.button = range(0)
         self.pasting = False
+        self.since, self.rows = 0, 0
+        self.lock = threading.RLock()
         self.sel = 0
         self.fd = sys.stdin.fileno()
         self.old = termios.tcgetattr(self.fd)
@@ -103,9 +106,46 @@ class Screen:
         self.draw()
 
     def add(self, kind, text):
-        self.log.append((kind, text))
-        self.scroll = 0
-        self.draw()
+        with self.lock:
+            self.log.append((kind, text))
+            if kind in ("ai", "tool", "out"):
+                for i in range(1, 8):
+                    self.log[-1] = (kind, text[:len(text) * i // 8])
+                    self.draw()
+                    time.sleep(0.025)
+                self.log[-1] = (kind, text)
+            self.draw()
+
+    @contextlib.contextmanager
+    def working(self):
+        """Keep the screen live (spinner, scrolling, type-ahead) while the agent runs."""
+        done = threading.Event()
+        def tick():
+            while not done.is_set():
+                if select.select([self.fd], [], [], 0.12)[0]:
+                    for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", self.decoder.decode(os.read(self.fd, 4096)), re.S):
+                        if k in ("\x1b[A", "\x1b[B"):
+                            self.scroll += 1 if k == "\x1b[A" else -1
+                        elif k in ("\x1b[5~", "\x1b[6~"):
+                            self.scroll += 5 if k == "\x1b[5~" else -5
+                        elif k == "\x02":
+                            self.toggle()
+                        elif k in ("\x7f", "\b") and self.pos:
+                            self.buf, self.pos = self.buf[:self.pos - 1] + self.buf[self.pos:], self.pos - 1
+                        elif not k.startswith("\x1b") and (k.isprintable() or unicodedata.category(k[0]) in ("Mn", "Cf")):
+                            self.buf, self.pos = self.buf[:self.pos] + k + self.buf[self.pos:], self.pos + len(k)
+                if not done.is_set():
+                    self.draw()
+        self.since = time.time()
+        thread = threading.Thread(target=tick, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join()
+            self.since = 0
+            self.draw()
 
     def matches(self):
         return [c for c in COMMANDS if c[0].startswith(self.buf)] if self.buf.startswith("/") else []
@@ -171,7 +211,8 @@ class Screen:
         side = 30 if self.side and W >= 90 else 0
         n = W - side
         body = []
-        for kind, text in self.log:
+        frame = int(time.time() * 8)
+        for index, (kind, text) in enumerate(self.log):
             if kind != "out":
                 body.append(paint(n))
             if kind == "user":
@@ -187,9 +228,14 @@ class Screen:
                 continue
             style = {"ai": W_, "tool": W_ + ";1", "out": G_, "meta": D_, "error": W_ + ";7"}[kind]
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
+            if kind == "tool" and self.since and index == len(self.log) - 1:
+                first = " ● " if frame % 6 < 3 else " ○ "
             lines = wrap(text, n - len(rest) - 1)
             body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), (style, l)) for i, l in enumerate(lines)]
         room = max(1, H - 8)
+        if self.scroll > 0 and len(body) > self.rows:
+            self.scroll += len(body) - self.rows
+        self.rows = len(body)
         self.scroll = max(0, min(self.scroll, len(body) - room))
         end = len(body) - self.scroll
         view = body[max(0, end - room):end]
@@ -197,7 +243,7 @@ class Screen:
         box, cx = self.box(n - 2)
         label = ((" [× hide] " if side else " [≡ info] ") if MOUSE else " ctrl+b info ") if W >= 90 else ""
         self.button = range(n - len(label), n)
-        status = paint(n, (W_, f"   {self.busy}" if self.busy else ""), (D_, f"   {os.getcwd()}"))
+        status = paint(n, (W_, f"   {'⠋⠙⠹⠸⠼⠴⠦⠧'[frame % 8]} Working… {int(time.time() - self.since)}s · ctrl+c" if self.since else ""), (D_, f"   {os.getcwd()}"))
         left = [paint(n - len(label)) + (paint(len(label), (G_, label)) if label else ""), *view, paint(n),
                 *[paint(1) + b + paint(1) for b in box], status]
         menu = self.menu(n - 2)[-(len(view) + 1):]
@@ -217,6 +263,10 @@ class Screen:
         return left, len(view) + 3, 1 + cx
 
     def draw(self):
+        with self.lock:
+            self.render()
+
+    def render(self):
         W, H = shutil.get_terminal_size()
         rows, y, x = (self.chat if self.log else self.home)(max(W, 30), max(H, 12))
         sys.stdout.write("\033[?25l" + "".join(f"\033[{i + 1};1H{r}" for i, r in enumerate(rows[:H]))
@@ -300,6 +350,9 @@ def summary(result, secs):
     info = " · ".join(filter(None, [head, f"{secs:.1f}s", f"{len(lines)} line{'s' * (len(lines) != 1)}"]))
     more = [f"… +{len(lines) - 3} lines"] if len(lines) > 3 else []
     return "\n".join([f"{status} ({info})", *(l[:200] for l in lines[:3]), *more])
+
+def live():
+    return UI.working() if UI else contextlib.nullcontext()
 
 def emit(kind, text):
     if UI:
@@ -554,12 +607,14 @@ def repl(once, history):
                 check, sep, goal = text[6:].partition("::")
                 if UI:
                     UI.add("user", text)
-                emit("meta", loop(goal.strip(), check.strip()) if sep else "usage: /loop <check> :: <goal>")
+                with live():
+                    emit("meta", loop(goal.strip(), check.strip()) if sep else "usage: /loop <check> :: <goal>")
             elif text:
                 if UI:
                     UI.add("user", text)
                 history.append({"role": "user", "content": text})
-                agent(history)
+                with live():
+                    agent(history)
         except EOFError:
             break
         except KeyboardInterrupt:
