@@ -10,6 +10,7 @@ TOOLS, SYSTEM, SESSION = HOME / "tools", HOME / "system.md", HOME / "session.jso
 URL = os.environ.get("MH_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 MODEL = os.environ.get("MH_MODEL", "")
 KEY = os.environ.get("MH_API_KEY", "")
+EFFORT = os.environ.get("MH_EFFORT", "")  # reasoning_effort, e.g. low, high, xhigh
 MAX_STEPS = int(os.environ.get("MH_MAX_STEPS", "50"))
 CONTEXT = int(os.environ.get("MH_CONTEXT", "0"))
 
@@ -71,7 +72,7 @@ def paint(n, *segs, bg=16):
                 break
             part += c
             left -= cw(c)
-        text += f"\033[0;48;5;{bg};{style}m{part}"
+        text += f"\033[0;48;5;{bg}{';' if style else ''}{style}m{part}"
     return text + f"\033[0;48;5;{bg}m{' ' * left}\033[0m"
 
 class Screen:
@@ -125,7 +126,7 @@ class Screen:
         rows = [paint(n, bar, bg=234),
                 paint(n, bar, (W_ if self.buf else D_, text), bg=234),
                 paint(n, bar, bg=234),
-                paint(n, bar, (W_ + ";1", "Build"), (D_, " · "), (W_, MODEL), (D_, " · " + URL.split("/")[2]), bg=234)]
+                paint(n, bar, (W_ + ";1", "Build"), (D_, " · "), (W_, MODEL), (W_, f" · {EFFORT}" if EFFORT else ""), (D_, " · " + URL.split("/")[2]), bg=234)]
         return rows, 2 + width(self.buf[start:self.pos])
 
     def home(self, W, H):
@@ -169,27 +170,30 @@ class Screen:
             if kind != "out":
                 body.append(paint(n))
             if kind == "user":
-                body += [paint(1) + paint(n - 2, (W_ if i == 0 else G_, "> " if i == 0 else "  "), (W_, l), bg=234) + paint(1)
-                         for i, l in enumerate(wrap(text, n - 5))]
+                body += [paint(1) + paint(n - 2, (G_, "▌ "), (W_, l), bg=234) + paint(1)
+                         for l in ["", *wrap(text, n - 5), ""]]
                 continue
-            style = {"ai": W_, "tool": W_ + ";1", "out": G_, "think": D_, "meta": D_, "error": W_ + ";7"}[kind]
+            if kind == "think":
+                lines = wrap(text, n - 4)
+                if len(lines) > 6:
+                    lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
+                body += [paint(n, (D_, " │ "), (G_ + ";3", "" if i else l[:9]), (G_, l if i else l[9:]))
+                         for i, l in enumerate(lines)]
+                continue
+            style = {"ai": W_, "tool": W_ + ";1", "out": G_, "meta": D_, "error": W_ + ";7"}[kind]
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
             lines = wrap(text, n - len(rest) - 1)
-            if kind == "think" and len(lines) > 6:
-                lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
             body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), (style, l)) for i, l in enumerate(lines)]
         room = max(1, H - 7)
         self.scroll = max(0, min(self.scroll, len(body) - room))
         end = len(body) - self.scroll
         view = body[max(0, end - room):end]
         view += [paint(n)] * (room - len(view))
-        title = next((t for k, t in self.log if k == "user"), "new session")
         box, cx = self.box(n - 2)
         label = (" [× hide] " if side else " [≡ info] ") if W >= 90 else ""
         self.button = range(n - len(label), n)
         status = paint(n, (W_, f"   {self.busy}" if self.busy else ""), (D_, f"   {os.getcwd()}"))
-        head_bar = paint(n - len(label), (W_ + ";1", "   " + clean(title).replace("\n", " ")), bg=234)
-        left = [head_bar + (paint(len(label), (G_, label), bg=234) if label else ""), *view, paint(n),
+        left = [paint(n - len(label)) + (paint(len(label), (G_, label)) if label else ""), *view, paint(n),
                 *[paint(1) + b + paint(1) for b in box], status]
         menu = self.menu(n - 2)[-(len(view) + 1):]
         for i, line in enumerate(menu):
@@ -377,22 +381,49 @@ def llm(messages):
                            t["parameters"].get("required", [])) for t in custom_tools().values()]
     body = {"model": MODEL, "tools": tools,
             "messages": [{"role": "system", "content": system}] + messages}
+    if EFFORT:
+        body["reasoning_effort"] = EFFORT
     req = urllib.request.Request(f"{URL}/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json",
                                   "Authorization": f"Bearer {KEY}"})
-    try:
-        with urllib.request.urlopen(req, timeout=600) as r:
-            data = json.load(r)
-            u = data.get("usage") or {}
-            STATS["req"] += 1
-            STATS["ctx"] = u.get("prompt_tokens", 0)
-            STATS["in"] += u.get("prompt_tokens", 0)
-            STATS["out"] += u.get("completion_tokens", 0)
-            return data["choices"][0]["message"]
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}")
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                data = json.load(r)
+            break
+        except OSError as e:  # retry network errors, 429 and 5xx
+            code = getattr(e, "code", 0)
+            if attempt == 3 or (code and code != 429 and code < 500):
+                detail = e.read().decode(errors="replace")[:500] if code else e
+                raise RuntimeError(f"HTTP {code}: {detail}" if code else f"network: {detail}")
+            time.sleep(2 ** attempt)
+    u = data.get("usage") or {}
+    STATS["req"] += 1
+    STATS["ctx"] = u.get("prompt_tokens", 0)
+    STATS["in"] += u.get("prompt_tokens", 0)
+    STATS["out"] += u.get("completion_tokens", 0)
+    return data["choices"][0]["message"]
+
+def unfinished(task):
+    """Why the agent may not stop yet: a requested file is missing or broken, or MH_CHECK fails."""
+    if re.search(r"(?i)\b(create|write|save)\b", task):
+        for f in set(re.findall(r"[\w./-]*\w\.(?:py|txt|json|md|sh|csv)\b", task)):
+            try:
+                text = Path(f).read_text(errors="replace")
+                if not text.strip():
+                    return f"{f} is empty"
+                if f.endswith(".py"):
+                    compile(text, f, "exec")
+            except (OSError, SyntaxError, ValueError) as e:
+                return f"{f}: {e}"
+    if os.environ.get("MH_CHECK"):
+        code, out = run(os.environ["MH_CHECK"])
+        if code:
+            return f"check failed (exit {code})\n{out}"
+    return ""
 
 def agent(messages, sub=False):
+    task, nudges, seen = messages[-1]["content"], 0, {}
     for _ in range(MAX_STEPS):
         if UI:
             UI.busy = "* Working…  (ctrl+c to interrupt)"
@@ -405,14 +436,22 @@ def agent(messages, sub=False):
                 UI.busy = ""
         secs = time.time() - start
         messages.append({k: v for k, v in msg.items() if v is not None})
-        if msg.get("reasoning_content"):
-            emit("think", "Thought: " + msg["reasoning_content"])
+        thought = msg.get("reasoning_content") or msg.get("reasoning")
+        if thought:
+            emit("think", "Thinking: " + thought)
         if msg.get("content"):
             emit("ai", msg["content"])
             if UI and not msg.get("tool_calls"):
                 emit("meta", f"Build · {MODEL} · {secs:.1f}s · {(STATS['out'] - before) / max(secs, 0.1):.1f} tok/s")
         calls = msg.get("tool_calls") or []
         if not calls:
+            why = "" if sub or nudges >= 3 else unfinished(task)
+            if why:
+                nudges += 1
+                emit("meta", f"not done yet: {why.splitlines()[0]}")
+                messages.append({"role": "user", "content": f"[harness] Not done: {why}\nFix it with tools. "
+                                 "If no file or change is actually needed, say so."})
+                continue
             return msg.get("content") or ""
         done = 0
         try:
@@ -425,6 +464,10 @@ def agent(messages, sub=False):
                     result = call(name, args, sub)
                     if UI:
                         emit("out", summary(result, time.time() - began))
+                    key = (name, c["function"]["arguments"], result)
+                    seen[key] = seen.get(key, 0) + 1
+                    if seen[key] >= 3:
+                        result += f"\n[harness] same call, same result {seen[key]} times. Try a different approach."
                 except Exception as e:
                     result = f"error: {e}"
                     emit("error", result)
@@ -446,6 +489,16 @@ def reload_if_changed(before, history):
         emit("error", f"self-edit had a syntax error, rolled back: {e}")
         return
     SELF.with_suffix(".py.bak").write_bytes(before)
+    try:  # smoke test: the new code must complete one real request
+        env = {k: v for k, v in os.environ.items() if k != "MH_CHECK"}
+        ok = subprocess.run([sys.executable, str(SELF), "say hello"], env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=120).returncode == 0
+    except subprocess.TimeoutExpired:
+        ok = False
+    if not ok:
+        SELF.write_bytes(before)
+        emit("error", "self-edit failed the smoke test, rolled back")
+        return
     SESSION.write_text(json.dumps(history))
     if UI:
         UI.close()
@@ -513,6 +566,8 @@ def repl(once, history):
                 emit("meta", "interrupted (/exit to quit)")
         except Exception as e:
             emit("error", f"error: {e}")
+            if once:
+                sys.exit(1)
         if once:
             break
         reload_if_changed(before, history)
