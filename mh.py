@@ -398,7 +398,26 @@ def llm(messages):
     STATS["out"] += u.get("completion_tokens", 0)
     return data["choices"][0]["message"]
 
+def unfinished(task):
+    """Why the agent may not stop yet: a requested file is missing or broken, or MH_CHECK fails."""
+    if re.search(r"(?i)\b(create|write|save)\b", task):
+        for f in set(re.findall(r"[\w./-]*\w\.(?:py|txt|json|md|sh|csv)\b", task)):
+            try:
+                text = Path(f).read_text(errors="replace")
+                if not text.strip():
+                    return f"{f} is empty"
+                if f.endswith(".py"):
+                    compile(text, f, "exec")
+            except (OSError, SyntaxError, ValueError) as e:
+                return f"{f}: {e}"
+    if os.environ.get("MH_CHECK"):
+        code, out = run(os.environ["MH_CHECK"])
+        if code:
+            return f"check failed (exit {code})\n{out}"
+    return ""
+
 def agent(messages, sub=False):
+    task, nudges, seen = messages[-1]["content"], 0, {}
     for _ in range(MAX_STEPS):
         if UI:
             UI.busy = "* Working…  (ctrl+c to interrupt)"
@@ -419,6 +438,13 @@ def agent(messages, sub=False):
                 emit("meta", f"Build · {MODEL} · {secs:.1f}s · {(STATS['out'] - before) / max(secs, 0.1):.1f} tok/s")
         calls = msg.get("tool_calls") or []
         if not calls:
+            why = "" if sub or nudges >= 3 else unfinished(task)
+            if why:
+                nudges += 1
+                emit("meta", f"not done yet: {why.splitlines()[0]}")
+                messages.append({"role": "user", "content": f"[harness] Not done: {why}\nFix it with tools. "
+                                 "If no file or change is actually needed, say so."})
+                continue
             return msg.get("content") or ""
         done = 0
         try:
@@ -431,6 +457,10 @@ def agent(messages, sub=False):
                     result = call(name, args, sub)
                     if UI:
                         emit("out", summary(result, time.time() - began))
+                    key = (name, c["function"]["arguments"], result)
+                    seen[key] = seen.get(key, 0) + 1
+                    if seen[key] >= 3:
+                        result += f"\n[harness] same call, same result {seen[key]} times. Try a different approach."
                 except Exception as e:
                     result = f"error: {e}"
                     emit("error", result)
@@ -452,6 +482,16 @@ def reload_if_changed(before, history):
         emit("error", f"self-edit had a syntax error, rolled back: {e}")
         return
     SELF.with_suffix(".py.bak").write_bytes(before)
+    try:  # smoke test: the new code must complete one real request
+        env = {k: v for k, v in os.environ.items() if k != "MH_CHECK"}
+        ok = subprocess.run([sys.executable, str(SELF), "say hello"], env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=120).returncode == 0
+    except subprocess.TimeoutExpired:
+        ok = False
+    if not ok:
+        SELF.write_bytes(before)
+        emit("error", "self-edit failed the smoke test, rolled back")
+        return
     SESSION.write_text(json.dumps(history))
     if UI:
         UI.close()
