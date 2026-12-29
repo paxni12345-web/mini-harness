@@ -169,8 +169,8 @@ class Screen:
             if kind != "out":
                 body.append(paint(n))
             if kind == "user":
-                body += [paint(1) + paint(n - 2, (W_ if i == 0 else G_, "> " if i == 0 else "  "), (W_, l), bg=234) + paint(1)
-                         for i, l in enumerate(wrap(text, n - 5))]
+                body += [paint(1) + paint(n - 2, (G_, "▌ "), (W_, l), bg=234) + paint(1)
+                         for l in ["", *wrap(text, n - 5), ""]]
                 continue
             style = {"ai": W_, "tool": W_ + ";1", "out": G_, "think": D_, "meta": D_, "error": W_ + ";7"}[kind]
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
