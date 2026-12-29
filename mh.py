@@ -183,13 +183,11 @@ class Screen:
         end = len(body) - self.scroll
         view = body[max(0, end - room):end]
         view += [paint(n)] * (room - len(view))
-        title = next((t for k, t in self.log if k == "user"), "new session")
         box, cx = self.box(n - 2)
         label = (" [× hide] " if side else " [≡ info] ") if W >= 90 else ""
         self.button = range(n - len(label), n)
         status = paint(n, (W_, f"   {self.busy}" if self.busy else ""), (D_, f"   {os.getcwd()}"))
-        head_bar = paint(n - len(label), (W_ + ";1", "   " + clean(title).replace("\n", " ")), bg=234)
-        left = [head_bar + (paint(len(label), (G_, label), bg=234) if label else ""), *view, paint(n),
+        left = [paint(n - len(label)) + (paint(len(label), (G_, label)) if label else ""), *view, paint(n),
                 *[paint(1) + b + paint(1) for b in box], status]
         menu = self.menu(n - 2)[-(len(view) + 1):]
         for i, line in enumerate(menu):
