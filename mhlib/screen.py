@@ -191,7 +191,7 @@ class Screen:
 
     def chat(self, W, H):
         side = 30 if self.side and W >= 90 else 0
-        n = W - side
+        n = W - side - 1  # the last column is the scrollbar
         body = []
         frame = int(time.time() * 8)
         for index, (kind, text) in enumerate(self.log):
@@ -235,6 +235,8 @@ class Screen:
         end = len(body) - self.scroll
         view = body[max(0, end - room):end]
         view += [textui.paint(n)] * (room - len(view))
+        view = [row + cell for row, cell in zip(view, textui.scrollbar(room, len(body), end - room))]
+        n += 1
         box, cx = self.box(n - 2)
         label = ((" [× hide] " if side else " [≡ info] ") if config.MOUSE else " ctrl+b info ") if W >= 90 else ""
         self.button = range(n - len(label), n)

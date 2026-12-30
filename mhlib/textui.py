@@ -77,6 +77,14 @@ def styled(lines, base):
                 segs.append((G_ if code else base + ";1" if bold else base, part))
         yield segs
 
+def scrollbar(room, total, first):
+    """One cell per visible row: a grey thumb showing where the view is."""
+    if total <= room:
+        return [paint(1)] * room
+    size = max(2, room * room // total)
+    top = round(max(0, first) * (room - size) / (total - room))
+    return [paint(1, bg=245 if top <= i < top + size else 234) for i in range(room)]
+
 def cw(c):
     if unicodedata.category(c) in ("Mn", "Me", "Cf", "Co"):
         return 0
