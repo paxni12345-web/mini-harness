@@ -5,6 +5,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import sys
 import termios
 import threading
@@ -30,6 +31,7 @@ class Screen:
         self.typed = {}  # log index -> characters of a live code box on screen
         self.lock = threading.RLock()
         self.sel = 0
+        self.queue = []  # commands entered while the agent was busy
         self.fd = sys.stdin.fileno()
         self.old = termios.tcgetattr(self.fd)
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -96,6 +98,30 @@ class Screen:
                 del self.log[i]
             self.live, self.typed = {}, {}
 
+    def command(self):
+        """Enter while the agent runs: show things now, hold the rest until it finishes."""
+        items = self.matches()
+        text = self.buf.strip()
+        if items:
+            text = items[self.sel % len(items)][0]
+            if text == "/loop":
+                self.buf, self.pos = "/loop ", 6
+                return
+        self.buf, self.pos, self.sel = "", 0, 0
+        if text == "/exit":
+            self.queue = [text]
+            os.kill(os.getpid(), signal.SIGINT)
+        elif text == "/side":
+            self.toggle()
+        elif text == "/help":
+            self.add("meta", "\n".join(f"{c}  {d}" for c, d in textui.COMMANDS))
+        elif text == "/skills" or text.startswith("/skills "):
+            from . import skills
+            self.add("meta", skills.names(text[7:].strip()))
+        else:
+            self.queue.append(text)
+            self.add("meta", f"queued: {text} (runs when this task finishes)")
+
     @contextlib.contextmanager
     def working(self):
         """Keep the screen live (spinner, scrolling, type-ahead) while the agent runs."""
@@ -105,7 +131,15 @@ class Screen:
                 fast = any(k.startswith("code") for k in list(self.live))
                 if select.select([self.fd], [], [], 0.05 if fast else 0.12)[0]:
                     for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", self.decoder.decode(os.read(self.fd, 4096)), re.S):
-                        if k in ("\x1b[A", "\x1b[B"):
+                        items = self.matches()
+                        if items and k in ("\x1b[A", "\x1b[B"):
+                            self.sel = (self.sel + (1 if k == "\x1b[B" else -1)) % len(items)
+                        elif items and k == "\t":
+                            self.buf = items[self.sel % len(items)][0] + " "
+                            self.pos = len(self.buf)
+                        elif k in ("\r", "\n") and self.buf.startswith("/"):
+                            self.command()
+                        elif k in ("\x1b[A", "\x1b[B"):
                             self.scroll += 1 if k == "\x1b[A" else -1
                         elif k in ("\x1b[5~", "\x1b[6~"):
                             self.scroll += 5 if k == "\x1b[5~" else -5
@@ -122,6 +156,10 @@ class Screen:
         thread.start()
         try:
             yield
+        except KeyboardInterrupt:
+            if self.queue != ["/exit"]:
+                self.queue.clear()
+            raise
         finally:
             done.set()
             thread.join()
@@ -273,6 +311,8 @@ class Screen:
         sys.stdout.flush()
 
     def read(self):
+        if self.queue:
+            return self.queue.pop(0)
         size = None
         while True:
             if shutil.get_terminal_size() != size:
