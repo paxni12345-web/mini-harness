@@ -135,7 +135,7 @@ def repl(once, history):
                 if state.UI:
                     state.UI.toggle()
             elif text == "/help":
-                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/model  switch model and thinking level\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input · ctrl+c stop/exit")
+                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/model  switch model and thinking level\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
             elif text.startswith("/loop "):
                 check, sep, goal = text[6:].partition("::")
                 if state.UI:
