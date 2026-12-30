@@ -24,7 +24,7 @@ Only answer when asked a question; do not create files nobody asked for.
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
 UI = None
 W_, G_, D_ = "38;5;231", "38;5;245", "38;5;240"
@@ -39,10 +39,43 @@ LOGO = """\
 COMMANDS = [("/exit", "Exit the app"), ("/help", "Help"), ("/loop", "Repeat until check passes: <check> :: <goal>"),
             ("/new", "New session"), ("/side", "Show/hide side panel")]
 
-def markdown(text):
+def table(rows, n):
+    """Draw markdown table rows as a box that fits n columns, wrapping inside cells."""
+    cells = [[re.sub(r"\*\*|`", "", c.strip()) for c in r.strip().strip("|").split("|")] for r in rows]
+    del cells[1]
+    cols = len(cells[0])
+    cells = [(r + [""] * cols)[:cols] for r in cells]
+    w = [max(1, max(width(r[i]) for r in cells)) for i in range(cols)]
+    while sum(w) + 3 * cols + 1 > n and max(w) > 3:
+        w[w.index(max(w))] -= 1
+    if sum(w) + 3 * cols + 1 > n:  # too narrow for a box: one line per row
+        return ["• " + " · ".join(r) for r in cells[1:]]
+    def rule(a, b, c):
+        return a + b.join("─" * (x + 2) for x in w) + c
+    out = [rule("┌", "┬", "┐")]
+    for k, row in enumerate(cells):
+        parts = [wrap(c, w[i]) for i, c in enumerate(row)]
+        for j in range(max(map(len, parts))):
+            line = [p[j] if j < len(p) else "" for p in parts]
+            out.append("│" + "│".join(f" {t}{' ' * (w[i] - width(t))} " for i, t in enumerate(line)) + "│")
+        out.append(rule("├", "┼", "┤") if k < len(cells) - 1 else rule("└", "┴", "┘"))
+    return out
+
+def markdown(text, n=80):
     """**bold**, `code`, # headings and - lists, using zero-width private-use toggles."""
     out, fence = [], False
-    for line in str(text).split("\n"):
+    lines, i = str(text).split("\n"), 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if (not fence and line.lstrip().startswith("|") and i < len(lines)
+                and re.fullmatch(r"\s*\|?[\s:|-]*-[\s:|-]*", lines[i])):
+            end = i
+            while end < len(lines) and lines[end].lstrip().startswith("|"):
+                end += 1
+            out += table(lines[i - 1:end], n)
+            i = end
+            continue
         if line.lstrip().startswith("```"):
             fence = not fence
             continue
@@ -259,7 +292,7 @@ class Screen:
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
             if kind == "tool" and self.since and index == len(self.log) - 1:
                 first = " ● " if frame % 6 < 3 else " ○ "
-            lines = wrap(markdown(text) if kind == "ai" else text, n - len(rest) - 1)
+            lines = wrap(markdown(text, n - len(rest) - 1) if kind == "ai" else text, n - len(rest) - 1)
             body += [paint(n, (W_ if kind != "out" else D_, rest if i else first), *segs) for i, segs in enumerate(styled(lines, style))]
         room = max(1, H - 8)
         if self.scroll > 0 and len(body) > self.rows:
