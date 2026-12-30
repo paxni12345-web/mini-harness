@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 command -v python3 >/dev/null || { echo "python3 required"; exit 1; }
-src="${MH_SRC:-https://raw.githubusercontent.com/paxni12345-web/mini-harness/main}"
+command -v git >/dev/null || { echo "git required"; exit 1; }
+repo="${MH_REPO:-https://github.com/paxni12345-web/mini-harness}"
 dest="$HOME/.local/share/mh"
-tmp=$(mktemp -d)
-mkdir -p "$tmp/mhlib" "$dest" "$HOME/.local/bin"
-for f in mh.py mhlib/__init__.py mhlib/guide.md mhlib/app.py mhlib/chats.py mhlib/config.py mhlib/model.py mhlib/models.py mhlib/runner.py mhlib/screen.py mhlib/state.py mhlib/textui.py mhlib/toolbox.py; do
-  curl -fsSL "$src/$f" -o "$tmp/$f"
-done
-rm -rf "$dest/mhlib"
-cp -r "$tmp/mh.py" "$tmp/mhlib" "$dest/"
-chmod 755 "$dest/mh.py"
-rm -f "$HOME/.local/bin/mh"
-ln -s "$dest/mh.py" "$HOME/.local/bin/mh"
-rm -rf "$tmp"
+g() { git -C "$dest" -c user.name=mh -c user.email=mh@localhost -c core.fileMode=false "$@"; }
+
+mkdir -p "$HOME/.local/share" "$HOME/.local/bin"
+if [ -d "$dest/.git" ]; then
+  g add -A
+  g diff --cached --quiet || g commit -qm "local edits"
+  if ! g pull -q --rebase; then
+    g rebase --abort || true
+    echo "update failed; your version is unchanged"; exit 1
+  fi
+else
+  git clone -q "$repo" "$dest.new"
+  [ ! -e "$dest" ] || mv "$dest" "$dest.old-$(date +%s)"
+  mv "$dest.new" "$dest"
+fi
+chmod +x "$dest/mh.py"
+ln -sfn "$dest/mh.py" "$HOME/.local/bin/mh"
 echo "installed: ~/.local/bin/mh"
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo 'add to PATH: export PATH="$HOME/.local/bin:$PATH"';; esac
