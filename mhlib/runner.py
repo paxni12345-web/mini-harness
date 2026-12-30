@@ -3,7 +3,7 @@ import json
 import os
 import time
 
-from . import codebox, config, model, screen, state, toolbox
+from . import codebox, config, diffs, model, screen, state, toolbox
 
 
 def unfinished():
@@ -61,7 +61,10 @@ def agent(messages, sub=False):
                     args = json.loads(c["function"]["arguments"] or "{}")
                     screen.emit("tool", screen.title(name, args))
                     began = time.time()
+                    before = diffs.snapshot(args.get("command", "")) if state.UI and name == "bash" else {}
                     result = toolbox.call(name, args, sub)
+                    for box in diffs.boxes(before):
+                        screen.emit("code", box)
                     if state.UI:
                         screen.emit("out", screen.summary(result, time.time() - began))
                     key = (name, c["function"]["arguments"], result)
