@@ -15,6 +15,10 @@ import unicodedata
 from . import config, state, textui, toolbox
 
 
+def elapsed(secs):
+    minutes, secs = divmod(int(secs), 60)
+    return f"{minutes}m {secs}s" if minutes else f"{secs}s"
+
 class Screen:
     def __init__(self):
         self.log, self.buf, self.pos, self.scroll, self.busy = [], "", 0, 0, ""
@@ -204,7 +208,7 @@ class Screen:
         box, cx = self.box(n - 2)
         label = ((" [× hide] " if side else " [≡ info] ") if config.MOUSE else " ctrl+b info ") if W >= 90 else ""
         self.button = range(n - len(label), n)
-        status = textui.paint(n, (textui.W_, f"   {'⠋⠙⠹⠸⠼⠴⠦⠧'[frame % 8]} Working… {int(time.time() - self.since)}s · ctrl+c" if self.since else ""), (textui.D_, f"   {os.getcwd()}"))
+        status = textui.paint(n, (textui.W_, f"   {'⠋⠙⠹⠸⠼⠴⠦⠧'[frame % 8]} Working… {elapsed(time.time() - self.since)} · ctrl+c" if self.since else ""), (textui.D_, f"   {os.getcwd()}"))
         left = [textui.paint(n - len(label)) + (textui.paint(len(label), (textui.G_, label)) if label else ""), *view, textui.paint(n),
                 *[textui.paint(1) + b + textui.paint(1) for b in box], status]
         menu = self.menu(n - 2)[-(len(view) + 1):]
