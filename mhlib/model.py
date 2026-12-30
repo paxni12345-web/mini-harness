@@ -63,6 +63,9 @@ def countdown(seconds):
 def llm(messages):
     system = config.SYSTEM.read_text().replace("{self}", f"{config.SELF} (modules in {config.SELF.parent / 'mhlib'}/)").replace(
         "{system}", str(config.SYSTEM)).replace("{tools}", str(config.TOOLS))
+    guide = config.SELF.parent / "mhlib" / "guide.md"
+    if guide.exists():
+        system += f"\nBefore multi-step work, read {guide} and follow it."
     tools = toolbox.CORE + [toolbox.schema(t["name"], t["description"], t["parameters"].get("properties", {}),
                            t["parameters"].get("required", [])) for t in toolbox.custom_tools().values()]
     body = {"model": config.MODEL, "tools": tools,

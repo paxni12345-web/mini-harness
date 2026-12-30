@@ -24,5 +24,8 @@ Set `MH_CHECK='<bash command>'` to stop the agent finishing until the command ex
 
 Set `MH_CONTEXT=128000` (your model context size) to show the context usage bar.
 
+## Working guide
+`mhlib/guide.md` tells the agent how to plan, pick tools and check itself. Edit it to change that behaviour, or delete it to turn it off.
+
 ## Layout
 `mh.py` starts the app; the code is in `mhlib/` (config, state, textui, screen, toolbox, model, runner, app).
