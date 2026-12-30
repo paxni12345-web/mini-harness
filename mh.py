@@ -24,7 +24,7 @@ Only answer when asked a question; do not create files nobody asked for.
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
 
-VERSION = "0.8.2"
+VERSION = "0.9.0"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
 UI = None
 W_, G_, D_ = "38;5;231", "38;5;245", "38;5;240"
@@ -148,6 +148,7 @@ class Screen:
         self.button = range(0)
         self.pasting = False
         self.since, self.rows = 0, 0
+        self.live = {}
         self.lock = threading.RLock()
         self.sel = 0
         self.fd = sys.stdin.fileno()
@@ -178,6 +179,26 @@ class Screen:
                 self.log[-1] = (kind, text)
             self.draw()
 
+    def stream(self, kind, text):
+        """Grow one log entry in place; the ticker thread repaints it."""
+        with self.lock:
+            if kind not in self.live:
+                self.live[kind] = len(self.log)
+                self.log.append((kind, text))
+            else:
+                self.log[self.live[kind]] = (kind, text)
+
+    def end_stream(self):
+        with self.lock:
+            kinds, self.live = set(self.live), {}
+            return kinds
+
+    def drop_live(self):
+        with self.lock:
+            for i in sorted(self.live.values(), reverse=True):
+                del self.log[i]
+            self.live = {}
+
     @contextlib.contextmanager
     def working(self):
         """Keep the screen live (spinner, scrolling, type-ahead) while the agent runs."""
@@ -206,6 +227,7 @@ class Screen:
         finally:
             done.set()
             thread.join()
+            self.live = {}
             self.since = 0
             self.draw()
 
@@ -275,6 +297,9 @@ class Screen:
         body = []
         frame = int(time.time() * 8)
         for index, (kind, text) in enumerate(self.log):
+            live = index in self.live.values()
+            if live and frame % 6 < 3:
+                text += "▌"
             if kind != "out":
                 body.append(paint(n))
             if kind == "user":
@@ -283,7 +308,7 @@ class Screen:
                 continue
             if kind == "think":
                 lines = wrap(text, n - 4)
-                if len(lines) > 6:
+                if len(lines) > 6 and not live:
                     lines = lines[:6] + [f"... +{len(lines) - 6} lines"]
                 body += [paint(n, (D_, " │ "), (G_ + ";3", "" if i else l[:9]), (G_, l if i else l[9:]))
                          for i, l in enumerate(lines)]
@@ -504,6 +529,46 @@ def call(name, args, sub):
         return f"exit {code}\n{out}"
     return f"error: unknown tool {name}"
 
+def read_stream(r, show):
+    """Assemble a chat.completions SSE stream, reporting text as it arrives."""
+    text, think, calls, usage, done = "", "", {}, {}, False
+    for raw in r:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            done = True
+            break
+        chunk = json.loads(payload)
+        if chunk.get("error"):
+            raise RuntimeError(f"stream: {chunk['error']}"[:500])
+        usage = chunk.get("usage") or usage
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            done = done or bool(choice.get("finish_reason"))
+            piece = delta.get("reasoning_content") or delta.get("reasoning")
+            if isinstance(piece, str):
+                think += piece
+                show("think", "Thinking: " + think)
+            if delta.get("content"):
+                text += delta["content"]
+                show("ai", text)
+            for t in delta.get("tool_calls") or []:
+                c = calls.setdefault(t.get("index", 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                c["id"] = t.get("id") or c["id"]
+                f = t.get("function") or {}
+                c["function"]["name"] = f.get("name") or c["function"]["name"]
+                c["function"]["arguments"] += f.get("arguments") or ""
+    if not done:
+        raise OSError("stream ended early")
+    msg = {"role": "assistant", "content": text or None}
+    if think:
+        msg["reasoning_content"] = think
+    if calls:
+        msg["tool_calls"] = [calls[i] for i in sorted(calls)]
+    return {"choices": [{"message": msg}], "usage": usage}
+
 def llm(messages):
     system = SYSTEM.read_text().replace("{self}", str(SELF)).replace(
         "{system}", str(SYSTEM)).replace("{tools}", str(TOOLS))
@@ -513,20 +578,35 @@ def llm(messages):
             "messages": [{"role": "system", "content": system}] + messages}
     if EFFORT:
         body["reasoning_effort"] = EFFORT
-    req = urllib.request.Request(f"{URL}/chat/completions", json.dumps(body).encode(),
-                                 {"Content-Type": "application/json",
-                                  "Authorization": f"Bearer {KEY}"})
-    for attempt in range(4):
+    if UI:
+        body.update(stream=True, stream_options={"include_usage": True})
+    attempt = 0
+    while True:
+        req = urllib.request.Request(f"{URL}/chat/completions", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "Authorization": f"Bearer {KEY}"})
         try:
             with urllib.request.urlopen(req, timeout=600) as r:
-                data = json.load(r)
+                streaming = "event-stream" in r.headers.get("Content-Type", "")
+                data = read_stream(r, UI.stream) if streaming else json.load(r)
             break
         except OSError as e:  # retry network errors, 429 and 5xx
             code = getattr(e, "code", 0)
+            detail = e.read().decode(errors="replace")[:500] if code else str(e)
+            if UI:
+                UI.drop_live()
+            if code == 400 and "stream_options" in body:  # provider rejects the option
+                del body["stream_options"]
+                continue
             if attempt == 3 or (code and code != 429 and code < 500):
-                detail = e.read().decode(errors="replace")[:500] if code else e
                 raise RuntimeError(f"HTTP {code}: {detail}" if code else f"network: {detail}")
-            time.sleep(2 ** attempt)
+            wait = 2 ** attempt
+            if code == 429:
+                asked = re.search(r'retry_after_seconds"?\s*:\s*(\d+)', detail)
+                asked = asked.group(1) if asked else e.headers.get("Retry-After", "")
+                wait = min(int(asked), 90) if asked.isdigit() else wait
+                emit("meta", f"rate limited, retrying in {wait}s (ctrl+c to stop)")
+            time.sleep(wait)
+            attempt += 1
     u = data.get("usage") or {}
     STATS["req"] += 1
     STATS["ctx"] = u.get("prompt_tokens", 0)
@@ -557,10 +637,12 @@ def agent(messages, sub=False):
         secs = time.time() - start
         messages.append({k: v for k, v in msg.items() if v is not None})
         thought = msg.get("reasoning_content") or msg.get("reasoning")
-        if thought:
+        streamed = UI.end_stream() if UI else set()
+        if thought and "think" not in streamed:
             emit("think", "Thinking: " + thought)
         if msg.get("content"):
-            emit("ai", msg["content"])
+            if "ai" not in streamed:
+                emit("ai", msg["content"])
             if UI and not msg.get("tool_calls"):
                 emit("meta", f"Build · {MODEL} · {secs:.1f}s · {(STATS['out'] - before) / max(secs, 0.1):.1f} tok/s")
         calls = msg.get("tool_calls") or []
