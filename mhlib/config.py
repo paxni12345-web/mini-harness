@@ -7,7 +7,8 @@ SELF = Path(__file__).resolve().parent.parent / "mh.py"
 HOME = Path(os.environ.get("MH_HOME", Path.home() / ".mh"))
 TOOLS, SYSTEM, SESSION = HOME / "tools", HOME / "system.md", HOME / "session.json"
 PLUGINS = HOME / "plugins"
-SELF_EDIT = os.environ.get("MH_SELF_EDIT") == "1"  # let the agent change the core
+STAGE = HOME / "next"  # the copy of mhlib the agent may edit
+SELF_EDIT = os.environ.get("MH_SELF_EDIT") != "0"  # test and adopt changes made in STAGE
 URL = os.environ.get("MH_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 MODEL = os.environ.get("MH_MODEL", "")
 KEY = os.environ.get("MH_API_KEY", "")

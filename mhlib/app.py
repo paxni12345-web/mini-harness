@@ -1,7 +1,6 @@
 """Startup, commands and self-reload."""
 import json
 import os
-import subprocess
 import sys
 
 from . import config, plugins, runner, screen, state, toolbox
@@ -21,42 +20,47 @@ def restore(before):
         p.write_bytes(data)
 
 def protect_core(before):
-    """Undo changes to the core unless the user allowed them."""
-    if not config.SELF_EDIT and snapshot() != before:
+    """Running code is never edited in place; changes go through config.STAGE."""
+    if snapshot() != before:
         restore(before)
-        screen.emit("error", "core files were changed and have been restored "
-                             "(add features as plugins, or set MH_SELF_EDIT=1)")
+        screen.emit("error", f"files edited in place were restored; edit the copy in {config.STAGE}")
 
-def reload_if_changed(before, history):
-    protect_core(before)
-    now = snapshot()
-    if now == before:
-        return
-    try:
-        for p, data in now.items():
-            compile(data, str(p), "exec")
-    except SyntaxError as e:
-        restore(before)
-        screen.emit("error", f"self-edit had a syntax error, rolled back: {e}")
-        return
-    for p, data in before.items():
-        p.with_suffix(".py.bak").write_bytes(data)
-    try:  # smoke test: the new code must complete one real request
-        env = {k: v for k, v in os.environ.items() if k != "MH_CHECK"}
-        ok = subprocess.run([sys.executable, str(config.SELF), "say hello"], env=env, stdin=subprocess.DEVNULL,
-                            capture_output=True, timeout=120).returncode == 0
-    except (subprocess.TimeoutExpired, KeyboardInterrupt):
-        ok = False
-    if not ok:
-        restore(before)
-        screen.emit("error", "self-edit failed the smoke test, rolled back")
-        return
+def tree(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*")
+            if p.is_file() and p.suffix in (".py", ".md")}
+
+def evolve(history):
+    """Test the edited copy. Adopt it if it passes, keeping the running version for rollback."""
+    live = config.SELF.parent / "mhlib"
+    if not config.SELF_EDIT or not config.STAGE.exists() or tree(config.STAGE) == tree(live):
+        return False
+    screen.emit("meta", "testing the new version...")
+    why = CHECK(config.STAGE)
+    if why:
+        screen.emit("error", f"change rejected, still on the old version: {why}")
+        history.append({"role": "user", "content": f"[harness] your change was rejected: {why}"})
+        return False
+    SWAP(live, config.SELF.parent / ".prev")
+    SWAP(config.STAGE, live)
+    (config.SELF.parent / ".probation").write_text("3")
+    screen.emit("meta", "new version adopted (rolls back if it crashes in the next 3 turns)")
+    return True
+
+def restart(history):
     config.SESSION.write_text(json.dumps(history))
     if state.UI:
         state.UI.close()
     os.execv(sys.executable, [sys.executable, str(config.SELF), "--resume"])
 
-def main():
+def passed_a_turn():
+    mark = config.SELF.parent / ".probation"
+    if mark.exists():
+        left = int(mark.read_text() or 1) - 1
+        mark.write_text(str(left)) if left > 0 else mark.unlink()
+
+def main(check, swap):
+    global CHECK, SWAP
+    CHECK, SWAP = check, swap
     config.TOOLS.mkdir(parents=True, exist_ok=True)
     config.PLUGINS.mkdir(exist_ok=True)
     if not config.SYSTEM.exists():
@@ -80,9 +84,12 @@ def main():
 
 def repl(once, history):
     while True:
+        used = False
         before = snapshot()
         try:
             plugins.load()
+            if config.SELF_EDIT:
+                SWAP(config.SELF.parent / "mhlib", config.STAGE)
             text = once or (state.UI.read() if state.UI else input("\n> ").strip())
             if text == "/exit":
                 break
@@ -114,6 +121,7 @@ def repl(once, history):
                 history.append({"role": "user", "content": text})
                 with screen.live():
                     runner.agent(history)
+                used = True
         except EOFError:
             break
         except KeyboardInterrupt:
@@ -125,11 +133,18 @@ def repl(once, history):
             else:
                 screen.emit("meta", "interrupted (/exit to quit)")
         except Exception as e:
+            bug = isinstance(e, (NameError, AttributeError, TypeError, ImportError, KeyError, IndexError))
+            if bug and (config.SELF.parent / ".probation").exists():
+                config.SESSION.write_text(json.dumps(history))
+                raise  # the launcher restores the previous version
             screen.emit("error", f"error: {e}")
             if once:
                 protect_core(before)
                 sys.exit(1)
+        protect_core(before)
+        if used:
+            passed_a_turn()
+            if evolve(history) and not once:
+                restart(history)
         if once:
-            protect_core(before)
             break
-        reload_if_changed(before, history)

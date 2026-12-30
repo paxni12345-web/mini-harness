@@ -67,10 +67,10 @@ def llm(messages):
     if guide.exists():
         system += f"\nBefore multi-step work, read {guide} and follow it."
     plugins.load()
+    system += "\nNever edit mh.py or mhlib/ in place: such changes are undone."
     if config.SELF_EDIT:
-        system += "\nCore edits are allowed: they are syntax-checked, smoke-tested and reloaded."
-    else:
-        system += f"\nDo not edit your source (mh.py, mhlib/): changes are undone after the turn."
+        system += (f"\nTo change your own source, edit the copy in {config.STAGE}. After the turn it is tested; "
+                   "it replaces you only if it passes.")
     system += (f"\nTo add tools or /commands, write a .py file in {config.PLUGINS}; it loads by itself. It may define "
                "tools = {name: (description, {param: json_schema}, function(args_dict))} and "
                "commands = {'/name': (description, function(argument_string))}. Functions return a string.")

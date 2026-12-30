@@ -1,6 +1,6 @@
 # mini-harness (`mh`)
 
-A tiny AI harness with three tools: `bash`, `build_tool`, `loop`. The AI extends itself with tools and plugins; the core stays protected.
+A tiny AI harness with three tools: `bash`, `build_tool`, `loop`. The AI extends itself with tools and plugins; changes to the core must pass a test first.
 
 ## Install
 ```bash
@@ -25,7 +25,10 @@ Set `MH_CHECK='<bash command>'` to stop the agent finishing until the command ex
 Set `MH_CONTEXT=128000` (your model context size) to show the context usage bar.
 
 ## Layers
-- **Core** (`mh.py`, `mhlib/`): changes made by the agent are undone after the turn. Set `MH_SELF_EDIT=1` to allow them.
+- **Core** (`mh.py`, `mhlib/`): never edited in place. The agent edits a copy of `mhlib/` in `~/.mh/next`.
+  After the turn, `mh.py` runs that copy against a fake model in a temporary folder (start the UI, run a tool,
+  answer, exit). Pass: it takes over, and rolls back if it crashes within 3 turns. Fail: it is discarded.
+  `MH_SELF_EDIT=0` turns this off.
 - **Add-ons** (`~/.mh/tools`, `~/.mh/plugins`): the agent's own space. A plugin that fails is skipped and mh keeps running.
 
 ```python
@@ -34,7 +37,7 @@ tools = {"shout": ("Upper-case a text.", {"text": {"type": "string"}}, lambda a:
 commands = {"/hello": ("Say hello", lambda arg: f"hello {arg}")}
 ```
 
-This stops mistakes, not attacks: plugins run inside mh (they can read the API key, and one that loops forever
+This stops mistakes, not attacks. The test copy is not a security sandbox, plugins run inside mh (they can read the API key, and one that loops forever
 hangs it), and `bash` can still write anywhere your user can.
 
 ## Working guide

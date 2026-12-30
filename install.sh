@@ -8,7 +8,7 @@ mkdir -p "$tmp/mhlib" "$dest" "$HOME/.local/bin"
 for f in mh.py mhlib/__init__.py mhlib/guide.md mhlib/app.py mhlib/config.py mhlib/model.py mhlib/plugins.py mhlib/runner.py mhlib/screen.py mhlib/state.py mhlib/textui.py mhlib/toolbox.py; do
   curl -fsSL "$src/$f" -o "$tmp/$f"
 done
-rm -rf "$dest/mhlib"
+rm -rf "$dest/mhlib" "$dest/.prev" "$dest/.probation"
 cp -r "$tmp/mh.py" "$tmp/mhlib" "$dest/"
 chmod 755 "$dest/mh.py"
 rm -f "$HOME/.local/bin/mh"
