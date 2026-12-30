@@ -79,10 +79,9 @@ def styled(lines, base):
 
 def scrollbar(room, total, first):
     """One cell per visible row: a grey thumb showing where the view is."""
-    if total <= room:
-        return [paint(1)] * room
+    total = max(total, room, 1)  # a short chat shows a full-length thumb
     size = max(2, room * room // total)
-    top = round(max(0, first) * (room - size) / (total - room))
+    top = round(max(0, first) * (room - size) / max(1, total - room))
     return [paint(1, bg=245 if top <= i < top + size else 234) for i in range(room)]
 
 def cw(c):
