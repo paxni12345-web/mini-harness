@@ -100,6 +100,7 @@ def main():
 def repl(once, history):
     while True:
         before = snapshot()
+        text = None  # still None if ctrl+c arrives at the prompt
         try:
             text = once or (state.UI.read() if state.UI else input("\n> ").strip())
             if text == "/exit":
@@ -134,7 +135,7 @@ def repl(once, history):
                 if state.UI:
                     state.UI.toggle()
             elif text == "/help":
-                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/model  switch model and thinking level\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
+                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/model  switch model and thinking level\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input · ctrl+c stop/exit")
             elif text.startswith("/loop "):
                 check, sep, goal = text[6:].partition("::")
                 if state.UI:
@@ -150,7 +151,7 @@ def repl(once, history):
         except EOFError:
             break
         except KeyboardInterrupt:
-            if once or not state.UI or not state.UI.log and not state.UI.buf:
+            if once or not state.UI or text is None and not state.UI.buf:
                 break
             if state.UI.buf:
                 state.UI.buf, state.UI.pos = "", 0
