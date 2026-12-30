@@ -308,7 +308,7 @@ def summary(result, secs):
         head, rest = "", result
     lines = [l for l in rest.split("\n") if l.strip()]
     status = "Failed" if result.startswith("error") or head not in ("", "exit 0") else "Done"
-    info = " · ".join(filter(None, [head, f"{secs:.1f}s", f"{len(lines)} line{'s' * (len(lines) != 1)}"]))
+    info = " · ".join(filter(None, [head, "" if secs is None else f"{secs:.1f}s", f"{len(lines)} line{'s' * (len(lines) != 1)}"]))
     more = [f"… +{len(lines) - 3} lines"] if len(lines) > 3 else []
     return "\n".join([f"{status} ({info})", *(l[:200] for l in lines[:3]), *more])
 

@@ -48,6 +48,29 @@ def reload_if_changed(before, history):
         state.UI.close()
     os.execv(sys.executable, [sys.executable, str(config.SELF), "--resume"])
 
+def replay(history):
+    """Rebuild the screen log after a reload, tool calls and their results included."""
+    results = {m.get("tool_call_id"): m.get("content") or "" for m in history if m["role"] == "tool"}
+    log = []
+    for m in history:
+        if m["role"] == "user":
+            log.append(("user", m["content"]))
+        elif m["role"] == "assistant":
+            thought = m.get("reasoning_content") or m.get("reasoning")
+            if thought:
+                log.append(("think", f"Thinking: {thought}"))
+            if m.get("content"):
+                log.append(("ai", m["content"]))
+            for call in m.get("tool_calls") or []:
+                name = call["function"]["name"]
+                try:
+                    args = json.loads(call["function"]["arguments"] or "{}")
+                    log.append(("tool", screen.title(name, args)))
+                except (ValueError, AttributeError):
+                    log.append(("tool", f"{name}(…)"))
+                log.append(("out", screen.summary(results.get(call["id"], ""), None)[:2000]))
+    return log
+
 def main():
     config.TOOLS.mkdir(parents=True, exist_ok=True)
     if not config.SYSTEM.exists():
@@ -60,9 +83,7 @@ def main():
     once = " ".join(args) if args and not resume else None
     if not once and sys.stdin.isatty() and sys.stdout.isatty():
         state.UI = screen.Screen()
-        for m in history:
-            if m["role"] in ("user", "assistant") and m.get("content"):
-                state.UI.log.append(("user" if m["role"] == "user" else "ai", m["content"]))
+        state.UI.log += replay(history)
     try:
         repl(once, history)
     finally:
