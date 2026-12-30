@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import chats, codebox, config, runner, screen, skills, state, toolbox, models
+from . import bridge, chats, codebox, config, runner, screen, skills, state, toolbox, models
 
 
 def sources():
@@ -78,6 +78,7 @@ def main():
     config.TOOLS.mkdir(parents=True, exist_ok=True)
     if not config.SYSTEM.exists():
         config.SYSTEM.write_text(config.DEFAULT_SYSTEM)
+    bridge.ensure()
     if not config.MODEL:
         sys.exit("set MH_MODEL, MH_API_KEY and (optional) MH_BASE_URL")
     args = sys.argv[1:]
@@ -92,6 +93,8 @@ def main():
         state.UI = screen.Screen()
         state.UI.log += replay(history)
     try:
+        if state.UI:
+            bridge.onboard(state.UI)
         repl(once, history)
     finally:
         if state.UI:

@@ -6,16 +6,45 @@ from . import config, textui
 EFFORTS = ["default", "minimal", "low", "medium", "high"]
 WHITE, GREY, DIM, PANEL = "38;5;231", "38;5;245", "38;5;238", 234
 
-def fetch():
-    req = urllib.request.Request(f"{config.URL}/models", headers={"Authorization": f"Bearer {config.KEY}"})
+def fetch(url=None, key=None):
+    url = url or config.URL
+    key = config.KEY if key is None else key
+    req = urllib.request.Request(f"{url}/models", headers={"Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(req, timeout=30) as r:
         data = json.load(r)
     rows = data.get("data", data.get("models", [])) if isinstance(data, dict) else data
     names = {textui.clean(row if isinstance(row, str) else row.get("id") or row.get("name") or "") for row in rows}
     return sorted(names - {""})
 
-def apply(model, effort):
+def entries():
+    """(label, model, url, key) rows: current provider, the free bridge, the MH_BASE_URL provider."""
+    from . import bridge
+    out, problems, seen = [], [], set()
+    sources = [(config.URL, config.KEY, "")]
+    if bridge.healthy() and config.URL != config.BRIDGE_URL:
+        sources.append((config.BRIDGE_URL, "public", " · OpenCode free"))
+    env_url = os.environ.get("MH_BASE_URL", "").rstrip("/")
+    if env_url and env_url not in (config.URL, config.BRIDGE_URL):
+        host = re.sub(r"^https?://([^/]+).*", r"\1", env_url)
+        sources.append((env_url, os.environ.get("MH_API_KEY") or config.KEY, f" · {host}"))
+    for url, key, tag in sources:
+        try:
+            found = fetch(url, key)
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            problems.append(textui.clean(str(e)))
+            continue
+        for name in found:
+            label = name + tag
+            while label in seen:
+                label += " "
+            seen.add(label)
+            out.append((label, name, url, key))
+    return out, problems
+
+def apply(model, effort, url=None, key=None):
     """Use the choice now and on the next start with this provider."""
+    if url:
+        config.URL, config.KEY = url, key or config.KEY
     config.MODEL, config.EFFORT = model, "" if effort == "default" else effort
     config.HOME.mkdir(parents=True, exist_ok=True)
     (config.HOME / "model.json").write_text(json.dumps({"url": config.URL, "model": model, "effort": config.EFFORT}))
@@ -113,17 +142,21 @@ def choose(screen):
         rows, _ = dialog(max(W, 30), max(H, 10), behind, "Select model", [], "", 0, 0, "", "Loading…")
         sys.stdout.write("".join(f"\033[{i + 1};1H{row}" for i, row in enumerate(rows)))
         sys.stdout.flush()
-        try:
-            names, note = fetch(), "No models"
-        except (OSError, ValueError, AttributeError, TypeError) as e:
-            names, note = [], f"Could not list models: {textui.clean(e)}"
-        model = ask(screen, behind, "Select model", names, config.MODEL, "" if names else note)
-        if not model:
+        choices, problems = entries()
+        if not choices:
+            note = f"Could not list models: {problems[0]}" if problems else "No models"
+            ask(screen, behind, "Select model", [], "", note)
             return None
+        labels = [c[0] for c in choices]
+        current = next((c[0] for c in choices if c[1] == config.MODEL and c[2] == config.URL), "")
+        picked = ask(screen, behind, "Select model", labels, current)
+        if not picked:
+            return None
+        _, model, url, key = next(c for c in choices if c[0] == picked)
         effort = ask(screen, behind, "Thinking level", EFFORTS, config.EFFORT or "default")
         if not effort:
             return None
-        apply(model, effort)
+        apply(model, effort, url, key)
         return f"model: {model} · thinking: {effort}"
     finally:
         sys.stdout.write("\033[?1000l\033[?1006l" + ("\033[?1000h\033[?1006h" if config.MOUSE else "") + "\033[?25h")

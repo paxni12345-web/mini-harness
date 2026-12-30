@@ -11,10 +11,12 @@ URL = os.environ.get("MH_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 MODEL = os.environ.get("MH_MODEL", "")
 KEY = os.environ.get("MH_API_KEY", "")
 EFFORT = os.environ.get("MH_EFFORT", "")  # reasoning_effort, e.g. low, high, xhigh
-try:  # a /model choice wins over the environment, for the provider it was made on
+BRIDGE_URL = os.environ.get("MH_BRIDGE_URL", "http://127.0.0.1:20129/v1").rstrip("/")
+try:  # a saved choice wins over the environment; the free bridge is always honoured
     _saved = json.loads((HOME / "model.json").read_text())
-    if _saved["url"] == URL:
-        MODEL, EFFORT = _saved["model"], _saved["effort"]
+    if (_saved["url"] in (URL, BRIDGE_URL) or "MH_BASE_URL" not in os.environ):
+        URL, MODEL, EFFORT = _saved["url"], _saved["model"], _saved["effort"]
+        KEY = KEY or "public"
 except (OSError, ValueError, KeyError, TypeError):
     pass
 MAX_STEPS = int(os.environ.get("MH_MAX_STEPS", "50"))
