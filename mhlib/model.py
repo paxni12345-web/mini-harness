@@ -4,7 +4,7 @@ import re
 import time
 import urllib.request
 
-from . import config, screen, state, toolbox
+from . import codebox, config, screen, state, toolbox
 
 
 def read_stream(r, show):
@@ -38,6 +38,9 @@ def read_stream(r, show):
                 f = t.get("function") or {}
                 c["function"]["name"] = f.get("name") or c["function"]["name"]
                 c["function"]["arguments"] += f.get("arguments") or ""
+                code = codebox.entry(c["function"]["name"], c["function"]["arguments"])
+                if code:
+                    show(f"code{t.get('index', 0)}", code)
     if not done:
         raise OSError("stream ended early")
     msg = {"role": "assistant", "content": text or None}

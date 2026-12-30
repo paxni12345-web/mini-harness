@@ -12,7 +12,7 @@ import time
 import tty
 import unicodedata
 
-from . import config, state, textui, toolbox
+from . import codebox, config, state, textui, toolbox
 
 
 def elapsed(secs):
@@ -27,6 +27,7 @@ class Screen:
         self.pasting = False
         self.since, self.rows = 0, 0
         self.live = {}
+        self.typed = {}  # log index -> characters of a live code box on screen
         self.lock = threading.RLock()
         self.sel = 0
         self.fd = sys.stdin.fileno()
@@ -49,7 +50,16 @@ class Screen:
     def add(self, kind, text):
         with self.lock:
             self.log.append((kind, text))
-            if kind in ("ai", "tool", "out"):
+            if kind == "code":
+                index = len(self.log) - 1
+                for i in range(0, len(text), max(4, len(text) // 60)):
+                    self.typed[index] = i
+                    self.live["code"] = index
+                    self.draw()
+                    time.sleep(0.025)
+                self.live.pop("code", None)
+                self.typed.pop(index, None)
+            elif kind in ("ai", "tool", "out"):
                 for i in range(1, 8):
                     self.log[-1] = (kind, text[:len(text) * i // 8])
                     self.draw()
@@ -67,15 +77,24 @@ class Screen:
                 self.log[self.live[kind]] = (kind, text)
 
     def end_stream(self):
+        deadline = time.time() + 2  # let the typing reach the last line
+        while time.time() < deadline:
+            with self.lock:
+                behind = any(k.startswith("code") and self.typed.get(i, 0) < len(self.log[i][1])
+                             for k, i in self.live.items())
+            if not behind:
+                break
+            self.draw()
+            time.sleep(0.03)
         with self.lock:
-            kinds, self.live = set(self.live), {}
+            kinds, self.live, self.typed = set(self.live), {}, {}
             return kinds
 
     def drop_live(self):
         with self.lock:
             for i in sorted(self.live.values(), reverse=True):
                 del self.log[i]
-            self.live = {}
+            self.live, self.typed = {}, {}
 
     @contextlib.contextmanager
     def working(self):
@@ -83,7 +102,8 @@ class Screen:
         done = threading.Event()
         def tick():
             while not done.is_set():
-                if select.select([self.fd], [], [], 0.12)[0]:
+                fast = any(k.startswith("code") for k in list(self.live))
+                if select.select([self.fd], [], [], 0.05 if fast else 0.12)[0]:
                     for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", self.decoder.decode(os.read(self.fd, 4096)), re.S):
                         if k in ("\x1b[A", "\x1b[B"):
                             self.scroll += 1 if k == "\x1b[A" else -1
@@ -105,7 +125,7 @@ class Screen:
         finally:
             done.set()
             thread.join()
-            self.live = {}
+            self.live, self.typed = {}, {}
             self.since = 0
             self.draw()
 
@@ -176,6 +196,16 @@ class Screen:
         frame = int(time.time() * 8)
         for index, (kind, text) in enumerate(self.log):
             live = index in self.live.values()
+            if kind.startswith("code"):
+                if live:  # ease towards what has arrived, so big chunks still type out
+                    have = self.typed.get(index, 0)
+                    have = min(len(text), have + max(3, (len(text) - have) // 5))
+                    self.typed[index] = have
+                    title_end = text.find("\n") + 1
+                    text = text[:max(title_end, have)]
+                body.append(textui.paint(n))
+                body += codebox.render(text, n, H - 14 if live else 30, live)
+                continue
             if live and frame % 6 < 3:
                 text += "▌"
             if kind != "out":

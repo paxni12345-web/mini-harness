@@ -3,7 +3,7 @@ import json
 import os
 import time
 
-from . import config, model, screen, state, toolbox
+from . import codebox, config, model, screen, state, toolbox
 
 
 def unfinished():
@@ -48,6 +48,11 @@ def agent(messages, sub=False):
                 messages.append({"role": "user", "content": f"[harness] Not done: {why}\nFix it with tools."})
                 continue
             return msg.get("content") or ""
+        if state.UI:  # providers that do not stream: type the code out now
+            for i, c in enumerate(calls):
+                code = codebox.entry(c["function"]["name"], c["function"]["arguments"])
+                if code and not any(k.startswith("code") for k in streamed):
+                    screen.emit("code", code)
         done = 0
         try:
             for c in calls:

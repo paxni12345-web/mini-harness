@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import chats, config, runner, screen, state, toolbox, models
+from . import chats, codebox, config, runner, screen, state, toolbox, models
 
 
 def sources():
@@ -63,6 +63,9 @@ def replay(history):
                 log.append(("ai", m["content"]))
             for call in m.get("tool_calls") or []:
                 name = call["function"]["name"]
+                code = codebox.entry(name, call["function"].get("arguments") or "")
+                if code:
+                    log.append(("code", code))
                 try:
                     args = json.loads(call["function"]["arguments"] or "{}")
                     log.append(("tool", screen.title(name, args)))
