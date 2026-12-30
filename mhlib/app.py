@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import chats, config, runner, screen, state, toolbox
+from . import chats, config, runner, screen, state, toolbox, models
 
 
 def sources():
@@ -121,11 +121,17 @@ def repl(once, history):
                     state.UI.log.clear()
                     config.STATS.update({"ctx": 0, "in": 0, "out": 0, "req": 0})
                     state.UI.draw()
+            elif text in ("/model", "/models"):
+                done = models.choose(state.UI) if state.UI else "/model needs an interactive terminal"
+                if done:
+                    screen.emit("meta", done)
+                if state.UI:
+                    state.UI.draw()
             elif text == "/side":
                 if state.UI:
                     state.UI.toggle()
             elif text == "/help":
-                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
+                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/model  switch model and thinking level\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
             elif text.startswith("/loop "):
                 check, sep, goal = text[6:].partition("::")
                 if state.UI:

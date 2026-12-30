@@ -88,6 +88,10 @@ def llm(messages):
             detail = e.read().decode(errors="replace")[:500] if code else str(e)
             if state.UI:
                 state.UI.drop_live()
+            if code == 400 and "reasoning_effort" in body and "reasoning" in detail:
+                del body["reasoning_effort"]
+                screen.emit("meta", "this model does not accept a thinking level; using its default")
+                continue
             if code == 400 and "stream_options" in body:  # provider rejects the option
                 del body["stream_options"]
                 continue

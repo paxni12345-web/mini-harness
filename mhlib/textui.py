@@ -12,7 +12,7 @@ LOGO = """\
 ██╔══██║██╔══██║██╔══██╗██║╚██╗██║██╔══╝  ╚════██║╚════██║
 ██║  ██║██║  ██║██║  ██║██║ ╚████║███████╗███████║███████║
 ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚══════╝╚══════╝╚══════╝""".split("\n")
-COMMANDS = [("/exit", "Exit the app"), ("/help", "Help"), ("/history", "Resume a saved chat"), ("/loop", "Repeat until check passes: <check> :: <goal>"),
+COMMANDS = [("/exit", "Exit the app"), ("/help", "Help"), ("/history", "Resume a saved chat"), ("/model", "Switch model and thinking level"), ("/loop", "Repeat until check passes: <check> :: <goal>"),
             ("/new", "New session"), ("/side", "Show/hide side panel")]
 
 def table(rows, n):

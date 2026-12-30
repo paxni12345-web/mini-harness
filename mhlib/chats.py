@@ -142,6 +142,7 @@ def pick(screen):
                 if not action:
                     continue
                 kind, index = action
+                shown = [item for item in items if query.lower() in item[3].lower()]  # keys may arrive together
                 if kind == "cancel":
                     return None
                 if kind == "new":
