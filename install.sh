@@ -5,7 +5,7 @@ src="${MH_SRC:-https://raw.githubusercontent.com/paxni12345-web/mini-harness/mai
 dest="$HOME/.local/share/mh"
 tmp=$(mktemp -d)
 mkdir -p "$tmp/mhlib" "$dest" "$HOME/.local/bin"
-for f in mh.py mhlib/__init__.py mhlib/guide.md mhlib/app.py mhlib/config.py mhlib/model.py mhlib/runner.py mhlib/screen.py mhlib/state.py mhlib/textui.py mhlib/toolbox.py; do
+for f in mh.py mhlib/__init__.py mhlib/guide.md mhlib/app.py mhlib/chats.py mhlib/config.py mhlib/model.py mhlib/runner.py mhlib/screen.py mhlib/state.py mhlib/textui.py mhlib/toolbox.py; do
   curl -fsSL "$src/$f" -o "$tmp/$f"
 done
 rm -rf "$dest/mhlib"

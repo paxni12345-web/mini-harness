@@ -29,3 +29,5 @@ Set `MH_CONTEXT=128000` (your model context size) to show the context usage bar.
 
 ## Layout
 `mh.py` starts the app; the code is in `mhlib/` (config, state, textui, screen, toolbox, model, runner, app).
+
+Chats are saved in `~/.mh/history/`; type `/history` to resume one.

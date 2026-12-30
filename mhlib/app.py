@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import config, runner, screen, state, toolbox
+from . import chats, config, runner, screen, state, toolbox
 
 
 def sources():
@@ -81,6 +81,10 @@ def main():
     resume = args[:1] == ["--resume"]
     history = json.loads(config.SESSION.read_text()) if resume and config.SESSION.exists() else []
     once = " ".join(args) if args and not resume else None
+    if resume:
+        chats.resume()
+    elif not once:
+        chats.reset()
     if not once and sys.stdin.isatty() and sys.stdout.isatty():
         state.UI = screen.Screen()
         state.UI.log += replay(history)
@@ -97,8 +101,22 @@ def repl(once, history):
             text = once or (state.UI.read() if state.UI else input("\n> ").strip())
             if text == "/exit":
                 break
+            if text == "/history":
+                choice = chats.pick(state.UI) if state.UI else None
+                if choice == "new":
+                    text = "/new"
+                elif choice:
+                    history[:] = json.loads(choice.read_text())
+                    chats.reset(choice.stem)
+                    state.UI.log, state.UI.scroll = replay(history), 0
+                    config.STATS.update({"ctx": 0, "in": 0, "out": 0, "req": 0})
+                if state.UI and text != "/new":
+                    state.UI.draw()
+                if not state.UI:
+                    screen.emit("meta", "/history needs an interactive terminal")
             if text == "/new":
                 history.clear()
+                chats.reset()
                 if state.UI:
                     state.UI.log.clear()
                     config.STATS.update({"ctx": 0, "in": 0, "out": 0, "req": 0})
@@ -107,14 +125,14 @@ def repl(once, history):
                 if state.UI:
                     state.UI.toggle()
             elif text == "/help":
-                screen.emit("meta", "/new  clear session\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
+                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
             elif text.startswith("/loop "):
                 check, sep, goal = text[6:].partition("::")
                 if state.UI:
                     state.UI.add("user", text)
                 with screen.live():
                     screen.emit("meta", toolbox.loop(goal.strip(), check.strip()) if sep else "usage: /loop <check> :: <goal>")
-            elif text:
+            elif text and text != "/history":
                 if state.UI:
                     state.UI.add("user", text)
                 history.append({"role": "user", "content": text})
@@ -136,4 +154,5 @@ def repl(once, history):
                 sys.exit(1)
         if once:
             break
+        chats.save(history)
         reload_if_changed(before, history)
