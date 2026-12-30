@@ -235,8 +235,6 @@ class Screen:
         end = len(body) - self.scroll
         view = body[max(0, end - room):end]
         view += [textui.paint(n)] * (room - len(view))
-        view = [row + cell for row, cell in zip(view, textui.scrollbar(room, len(body), end - room))]
-        n += 1
         box, cx = self.box(n - 2)
         label = ((" [× hide] " if side else " [≡ info] ") if config.MOUSE else " ctrl+b info ") if W >= 90 else ""
         self.button = range(n - len(label), n)
@@ -246,6 +244,10 @@ class Screen:
         menu = self.menu(n - 2)[-(len(view) + 1):]
         for i, line in enumerate(menu):
             left[len(view) + 2 - len(menu) + i] = textui.paint(1) + line + textui.paint(1)
+        scale = len(left) / room  # the bar runs the full height of the screen
+        bar = textui.scrollbar(len(left), round(len(body) * scale), round(max(0, end - room) * scale))
+        left = [row + cell for row, cell in zip(left, bar)]
+        n += 1
         if side:
             def head(t): return (textui.W_ + ";1", t)
             info = [None, head("Context"), (textui.G_, f"{config.STATS['ctx']:,} tokens")]
