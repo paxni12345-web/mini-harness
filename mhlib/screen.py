@@ -172,7 +172,7 @@ class Screen:
                 face = f"38;5;{(231, 255, 253, 251, 249, 240)[r]}"
                 put(top + r, *((face if c == "█" else textui.D_, c) for c in line))
         else:
-            put(top, (textui.W_ + ";1", "harness"))
+            put(top, (textui.W_ + ";1", "mini"))
         top += head + 1
         box, cx = self.box(n)
         for i, line in enumerate(box):
