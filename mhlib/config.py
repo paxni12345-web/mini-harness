@@ -6,6 +6,8 @@ from pathlib import Path
 SELF = Path(__file__).resolve().parent.parent / "mh.py"
 HOME = Path(os.environ.get("MH_HOME", Path.home() / ".mh"))
 TOOLS, SYSTEM, SESSION = HOME / "tools", HOME / "system.md", HOME / "session.json"
+PLUGINS = HOME / "plugins"
+SELF_EDIT = os.environ.get("MH_SELF_EDIT") == "1"  # let the agent change the core
 URL = os.environ.get("MH_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 MODEL = os.environ.get("MH_MODEL", "")
 KEY = os.environ.get("MH_API_KEY", "")
@@ -19,7 +21,7 @@ DEFAULT_SYSTEM = """You are mh, an agent that owns its harness. Act, verify, be 
 - Your tools: {tools}
 Before saying you are done, check that what you were asked to make exists and works.
 Only answer when asked a question; do not create files nobody asked for.
-You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
+You may edit your prompt and tools with bash.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}

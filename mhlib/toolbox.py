@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 
-from . import config, runner, screen
+from . import config, plugins, runner, screen
 
 
 def schema(name, desc, props, required):
@@ -46,6 +46,8 @@ def custom_tools():
     for meta in config.TOOLS.glob("*.json"):
         try:
             d = json.loads(meta.read_text())
+            if not (isinstance(d["description"], str) and isinstance(d["parameters"], dict)):
+                raise ValueError("needs a description string and a parameters object")
             found[d["name"]] = d
         except Exception as e:
             screen.emit("error", f"bad tool {meta.name}: {e}")
@@ -87,4 +89,6 @@ def call(name, args, sub):
     if name in custom_tools():
         code, out = run([str(config.TOOLS / name)], stdin=json.dumps(args))
         return f"exit {code}\n{out}"
+    if name in plugins.TOOLS:
+        return plugins.guarded(plugins.TOOLS[name][2], args)
     return f"error: unknown tool {name}"

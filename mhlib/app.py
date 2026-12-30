@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import config, runner, screen, state, toolbox
+from . import config, plugins, runner, screen, state, toolbox
 
 
 def sources():
@@ -20,7 +20,15 @@ def restore(before):
     for p, data in before.items():
         p.write_bytes(data)
 
+def protect_core(before):
+    """Undo changes to the core unless the user allowed them."""
+    if not config.SELF_EDIT and snapshot() != before:
+        restore(before)
+        screen.emit("error", "core files were changed and have been restored "
+                             "(add features as plugins, or set MH_SELF_EDIT=1)")
+
 def reload_if_changed(before, history):
+    protect_core(before)
     now = snapshot()
     if now == before:
         return
@@ -50,6 +58,7 @@ def reload_if_changed(before, history):
 
 def main():
     config.TOOLS.mkdir(parents=True, exist_ok=True)
+    config.PLUGINS.mkdir(exist_ok=True)
     if not config.SYSTEM.exists():
         config.SYSTEM.write_text(config.DEFAULT_SYSTEM)
     if not config.MODEL:
@@ -73,6 +82,7 @@ def repl(once, history):
     while True:
         before = snapshot()
         try:
+            plugins.load()
             text = once or (state.UI.read() if state.UI else input("\n> ").strip())
             if text == "/exit":
                 break
@@ -93,6 +103,11 @@ def repl(once, history):
                     state.UI.add("user", text)
                 with screen.live():
                     screen.emit("meta", toolbox.loop(goal.strip(), check.strip()) if sep else "usage: /loop <check> :: <goal>")
+            elif text.split(" ")[0] in plugins.COMMANDS:
+                name, _, arg = text.partition(" ")
+                if state.UI:
+                    state.UI.add("user", text)
+                screen.emit("meta", plugins.guarded(plugins.COMMANDS[name][1], arg.strip()))
             elif text:
                 if state.UI:
                     state.UI.add("user", text)
@@ -112,7 +127,9 @@ def repl(once, history):
         except Exception as e:
             screen.emit("error", f"error: {e}")
             if once:
+                protect_core(before)
                 sys.exit(1)
         if once:
+            protect_core(before)
             break
         reload_if_changed(before, history)

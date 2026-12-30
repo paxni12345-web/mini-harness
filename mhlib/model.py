@@ -4,7 +4,7 @@ import re
 import time
 import urllib.request
 
-from . import config, screen, state, toolbox
+from . import config, plugins, screen, state, toolbox
 
 
 def read_stream(r, show):
@@ -66,8 +66,21 @@ def llm(messages):
     guide = config.SELF.parent / "mhlib" / "guide.md"
     if guide.exists():
         system += f"\nBefore multi-step work, read {guide} and follow it."
+    plugins.load()
+    if config.SELF_EDIT:
+        system += "\nCore edits are allowed: they are syntax-checked, smoke-tested and reloaded."
+    else:
+        system += f"\nDo not edit your source (mh.py, mhlib/): changes are undone after the turn."
+    system += (f"\nTo add tools or /commands, write a .py file in {config.PLUGINS}; it loads by itself. It may define "
+               "tools = {name: (description, {param: json_schema}, function(args_dict))} and "
+               "commands = {'/name': (description, function(argument_string))}. Functions return a string.")
+    if plugins.ERRORS:
+        system += f"\nBroken plugins, fix them: {plugins.ERRORS}"
+    custom = toolbox.custom_tools()
     tools = toolbox.CORE + [toolbox.schema(t["name"], t["description"], t["parameters"].get("properties", {}),
-                           t["parameters"].get("required", [])) for t in toolbox.custom_tools().values()]
+                           t["parameters"].get("required", [])) for t in custom.values()]
+    tools += [toolbox.schema(name, desc, props, []) for name, (desc, props, _) in plugins.TOOLS.items()
+              if name not in custom]
     body = {"model": config.MODEL, "tools": tools,
             "messages": [{"role": "system", "content": system}] + messages}
     if config.EFFORT:

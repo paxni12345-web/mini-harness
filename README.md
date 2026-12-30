@@ -1,6 +1,6 @@
 # mini-harness (`mh`)
 
-A tiny AI harness with three tools: `bash`, `build_tool`, `loop`. The AI can edit its own source, system prompt and tools.
+A tiny AI harness with three tools: `bash`, `build_tool`, `loop`. The AI extends itself with tools and plugins; the core stays protected.
 
 ## Install
 ```bash
@@ -24,8 +24,21 @@ Set `MH_CHECK='<bash command>'` to stop the agent finishing until the command ex
 
 Set `MH_CONTEXT=128000` (your model context size) to show the context usage bar.
 
+## Layers
+- **Core** (`mh.py`, `mhlib/`): changes made by the agent are undone after the turn. Set `MH_SELF_EDIT=1` to allow them.
+- **Add-ons** (`~/.mh/tools`, `~/.mh/plugins`): the agent's own space. A plugin that fails is skipped and mh keeps running.
+
+```python
+# ~/.mh/plugins/hello.py
+tools = {"shout": ("Upper-case a text.", {"text": {"type": "string"}}, lambda a: a["text"].upper())}
+commands = {"/hello": ("Say hello", lambda arg: f"hello {arg}")}
+```
+
+This stops mistakes, not attacks: plugins run inside mh (they can read the API key, and one that loops forever
+hangs it), and `bash` can still write anywhere your user can.
+
 ## Working guide
 `mhlib/guide.md` tells the agent how to plan, pick tools and check itself. Edit it to change that behaviour, or delete it to turn it off.
 
 ## Layout
-`mh.py` starts the app; the code is in `mhlib/` (config, state, textui, screen, toolbox, model, runner, app).
+`mh.py` starts the app; the code is in `mhlib/` (config, state, textui, screen, toolbox, plugins, model, runner, app).

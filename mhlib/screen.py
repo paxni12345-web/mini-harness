@@ -12,7 +12,7 @@ import time
 import tty
 import unicodedata
 
-from . import config, state, textui, toolbox
+from . import config, plugins, state, textui, toolbox
 
 
 class Screen:
@@ -218,7 +218,7 @@ class Screen:
                 info += [(textui.G_, f"{used:.0%} used"), (textui.W_, "█" * int(used * 26) + "·" * (26 - int(used * 26)))]
             info += [None, head("Usage"), (textui.G_, f"Tokens in:  {config.STATS['in']:,}"), (textui.G_, f"Tokens out: {config.STATS['out']:,}"),
                      (textui.G_, f"Requests:   {config.STATS['req']:,}"), None, head("Model"), (textui.G_, config.MODEL), None, head("Tools")]
-            info += [(textui.G_, t) for t in ["bash", "build_tool", "loop", *toolbox.custom_tools()]]
+            info += [(textui.G_, t) for t in ["bash", "build_tool", "loop", *toolbox.custom_tools(), *plugins.TOOLS]]
             left = [l + textui.paint(side, ("", "  "), info[i] if i < len(info) and info[i] else ("", ""), bg=234)
                     for i, l in enumerate(left)]
         return left, len(view) + 3, 1 + cx
