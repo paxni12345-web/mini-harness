@@ -187,7 +187,7 @@ class Screen:
                 body += [textui.paint(n, (textui.D_, " │ "), (textui.G_ + ";3", "" if i else l[:9]), (textui.G_, l if i else l[9:]))
                          for i, l in enumerate(lines)]
                 continue
-            style = {"ai": textui.W_, "tool": textui.W_ + ";1", "out": textui.G_, "meta": textui.D_, "error": textui.W_ + ";7"}[kind]
+            style = {"ai": textui.W_, "tool": textui.W_ + ";1", "out": textui.G_, "meta": textui.D_, "error": "38;5;250"}[kind]
             first, rest = {"ai": (" ● ", "   "), "tool": (" ● ", "   "), "out": ("   └ ", "     ")}.get(kind, ("   ", "   "))
             if kind == "tool" and self.since and index == len(self.log) - 1:
                 first = " ● " if frame % 6 < 3 else " ○ "

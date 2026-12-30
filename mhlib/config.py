@@ -21,5 +21,5 @@ Before saying you are done, check that what you were asked to make exists and wo
 Only answer when asked a question; do not create files nobody asked for.
 You may edit any of them with bash. After editing the source it is syntax-checked and reloaded.
 Create reusable tools with build_tool. Use loop for work that must repeat until a check passes."""
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 STATS = {"ctx": 0, "in": 0, "out": 0, "req": 0}
