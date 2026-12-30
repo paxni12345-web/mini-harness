@@ -47,6 +47,19 @@ def read_stream(r, show):
         msg["tool_calls"] = [calls[i] for i in sorted(calls)]
     return {"choices": [{"message": msg}], "usage": usage}
 
+def countdown(seconds):
+    """Wait out a rate limit, counting the seconds down."""
+    if not state.UI:
+        screen.emit("meta", f"rate limited, retrying in {seconds}s")
+        return time.sleep(seconds)
+    end = time.time() + seconds
+    try:
+        while (left := end - time.time()) > 0:
+            state.UI.stream("meta", f"rate limited, retrying in {int(left + 0.999)}s (ctrl+c to stop)")
+            time.sleep(min(0.1, left))
+    finally:
+        state.UI.drop_live()
+
 def llm(messages):
     system = config.SYSTEM.read_text().replace("{self}", f"{config.SELF} (modules in {config.SELF.parent / 'mhlib'}/)").replace(
         "{system}", str(config.SYSTEM)).replace("{tools}", str(config.TOOLS))
@@ -82,7 +95,9 @@ def llm(messages):
                 asked = re.search(r'retry_after_seconds"?\s*:\s*(\d+)', detail)
                 asked = asked.group(1) if asked else e.headers.get("Retry-After", "")
                 wait = min(int(asked), 90) if asked.isdigit() else wait
-                screen.emit("meta", f"rate limited, retrying in {wait}s (ctrl+c to stop)")
+                countdown(wait)
+                attempt += 1
+                continue
             time.sleep(wait)
             attempt += 1
     u = data.get("usage") or {}
