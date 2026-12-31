@@ -103,12 +103,12 @@ class Screen:
             self.live, self.typed = {}, {}
 
     def incoming(self):
-        """One read of the keyboard. Keyboard apps "paste" by typing everything at once, with
-        no paste markers, so a burst that carries on after a newline is marked as a paste here."""
+        """One read of the keyboard. Keyboard apps "paste" by typing everything very fast, often
+        a few characters per read and with no paste markers, so gather the whole burst first."""
         data = self.decoder.decode(os.read(self.fd, 4096))
-        if self.pasting or "\x1b" in data or len(data) < 2 or (len(data) < 32 and not set("\r\n") & set(data)):
+        if self.pasting or "\x1b" in data or not (data.isprintable() or set("\r\n\t") & set(data)):
             return data
-        while select.select([self.fd], [], [], 0.1)[0]:
+        while select.select([self.fd], [], [], 0.05)[0]:  # people type slower than this
             more = os.read(self.fd, 4096)
             if not more:
                 break
