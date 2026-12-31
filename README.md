@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.svg" alt="mini-harness logo" width="360"></p>
+
 # mini-harness (`mh`)
 
 A tiny AI harness with three tools: `bash`, `build_tool`, `loop`. The AI can edit its own source, system prompt and tools.
