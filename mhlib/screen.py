@@ -28,7 +28,8 @@ class Screen:
         self.log, self.buf, self.pos, self.scroll, self.busy = [], "", 0, 0, ""
         self.side = not (config.HOME / "side_off").exists()
         self.button = range(0)
-        self.pasting = False
+        self.pasting, self.clip = False, ""
+        self.pastes = {}  # "[text#1]" -> the long text it stands for
         self.since, self.rows = 0, 0
         self.live = {}
         self.typed = {}  # log index -> characters of a live code box on screen
@@ -101,6 +102,38 @@ class Screen:
                 del self.log[i]
             self.live, self.typed = {}, {}
 
+    def paste(self, k):
+        """Collect a bracketed paste; a long one shows in the input box as [text#N]."""
+        if k == "\x1b[200~":
+            self.pasting, self.clip = True, ""
+            return True
+        if not self.pasting:
+            return False
+        self.clip += {"\r": "\n", "\t": "    "}.get(k, k)
+        if not self.clip.endswith("\x1b[201~"):  # the end marker can be split across reads
+            return True
+        self.pasting = False
+        text = "".join(c for c in self.clip[:-6] if c.isspace() or unicodedata.category(c) != "Cc")
+        if len(text) > 200 or text.strip().count("\n") >= 3:
+            label = f"[text#{len(self.pastes) + 1}]"
+            self.pastes[label] = text.strip()
+            text = label
+        self.buf, self.pos = self.buf[:self.pos] + text + self.buf[self.pos:], self.pos + len(text)
+        return True
+
+    def expand(self, text):
+        return re.sub(r"\[text#\d+\]", lambda m: self.pastes.get(m[0], m[0]), text)
+
+    def fold(self, text):
+        for label, full in self.pastes.items():
+            text = text.replace(full, label)
+        return text
+
+    def backspace(self):
+        label = re.search(r"\[text#\d+\]$", self.buf[:self.pos])
+        size = len(label[0]) if label and label[0] in self.pastes else min(1, self.pos)
+        self.buf, self.pos = self.buf[:self.pos - size] + self.buf[self.pos:], self.pos - size
+
     def command(self):
         """Enter while the agent runs: show things now, hold the rest until it finishes."""
         items = self.matches()
@@ -122,7 +155,7 @@ class Screen:
             from . import skills
             self.add("meta", skills.names(text[7:].strip()))
         else:
-            self.queue.append(text)
+            self.queue.append(self.expand(text))
             self.add("meta", f"queued: {text} (runs when this task finishes)")
 
     @contextlib.contextmanager
@@ -134,6 +167,8 @@ class Screen:
                 fast = any(k.startswith("code") for k in list(self.live))
                 if select.select([self.fd], [], [], 0.05 if fast else 0.12)[0]:
                     for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", self.decoder.decode(os.read(self.fd, 4096)), re.S):
+                        if self.paste(k):
+                            continue
                         items = self.matches()
                         if items and k in ("\x1b[A", "\x1b[B"):
                             self.sel = (self.sel + (1 if k == "\x1b[B" else -1)) % len(items)
@@ -148,8 +183,8 @@ class Screen:
                             self.scroll += 5 if k == "\x1b[5~" else -5
                         elif k == "\x02":
                             self.toggle()
-                        elif k in ("\x7f", "\b") and self.pos:
-                            self.buf, self.pos = self.buf[:self.pos - 1] + self.buf[self.pos:], self.pos - 1
+                        elif k in ("\x7f", "\b"):
+                            self.backspace()
                         elif not k.startswith("\x1b") and (k.isprintable() or unicodedata.category(k[0]) in ("Mn", "Cf")):
                             self.buf, self.pos = self.buf[:self.pos] + k + self.buf[self.pos:], self.pos + len(k)
                 if not done.is_set():
@@ -252,6 +287,7 @@ class Screen:
             if kind != "out":
                 body.append(textui.paint(n))
             if kind == "user":
+                text = self.fold(text)
                 body += [textui.paint(1) + textui.paint(n - 2, (textui.G_, "▌ "), (textui.W_, l), bg=234) + textui.paint(1)
                          for l in ["", *textui.wrap(text, n - 5), ""]]
                 continue
@@ -325,13 +361,7 @@ class Screen:
                 continue
             data = self.decoder.decode(os.read(self.fd, 4096))
             for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", data, re.S):
-                if k in ("\x1b[200~", "\x1b[201~"):
-                    self.pasting = k == "\x1b[200~"
-                    continue
-                if self.pasting:
-                    k = {"\r": "\n", "\t": "    "}.get(k, k)
-                    if k == "\n" or k[0] != "\x1b" and (k.isprintable() or k.isspace() or unicodedata.category(k[0]) in ("Mn", "Cf")):
-                        self.buf, self.pos = self.buf[:self.pos] + k + self.buf[self.pos:], self.pos + len(k)
+                if self.paste(k):
                     continue
                 items = self.matches()
                 if items and k in ("\x1b[A", "\x1b[B"):
@@ -347,9 +377,9 @@ class Screen:
                     self.sel = 0
                     text, self.buf, self.pos = self.buf.strip(), "", 0
                     if text:
-                        return text
-                elif k in ("\x7f", "\b") and self.pos:
-                    self.buf, self.pos = self.buf[:self.pos - 1] + self.buf[self.pos:], self.pos - 1
+                        return self.expand(text)
+                elif k in ("\x7f", "\b"):
+                    self.backspace()
                 elif k == "\x15":
                     self.buf, self.pos = "", 0
                 elif k == "\x04" and not self.buf:
