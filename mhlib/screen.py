@@ -166,9 +166,6 @@ class Screen:
             self.toggle()
         elif text == "/help":
             self.add("meta", "\n".join(f"{c}  {d}" for c, d in textui.COMMANDS))
-        elif text == "/skills" or text.startswith("/skills "):
-            from . import skills
-            self.add("meta", skills.names(text[7:].strip()))
         else:
             self.queue.append(self.expand(text))
             self.add("meta", f"queued: {text} (runs when this task finishes)")

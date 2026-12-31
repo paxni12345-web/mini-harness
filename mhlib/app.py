@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import bridge, chats, codebox, config, runner, screen, skills, state, toolbox, models
+from . import bridge, chats, codebox, config, runner, screen, state, toolbox, models
 
 
 def sources():
@@ -134,20 +134,11 @@ def repl(once, history):
                     screen.emit("meta", done)
                 if state.UI:
                     state.UI.draw()
-            elif text == "/skills" or text.startswith("/skills "):
-                query = text[7:].strip()
-                picked = skills.choose(state.UI) if state.UI and not query else None
-                if picked:
-                    screen.emit("meta", picked)
-                else:
-                    screen.emit("meta", skills.names(query))
-                if state.UI:
-                    state.UI.draw()
             elif text == "/side":
                 if state.UI:
                     state.UI.toggle()
             elif text == "/help":
-                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/model  switch model and thinking level\n/side or ctrl+b  show/hide side panel\n/skills [search]  list installed skills, or pick one\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
+                screen.emit("meta", "/new  new chat\n/history  resume a saved chat\n/model  switch model and thinking level\n/side or ctrl+b  show/hide side panel\n/loop <check> :: <goal>\n/exit  quit\nPgUp/PgDn scroll · ctrl+u clear input")
             elif text.startswith("/loop "):
                 check, sep, goal = text[6:].partition("::")
                 if state.UI:
