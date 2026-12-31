@@ -18,6 +18,9 @@ from . import codebox, config, state, textui, toolbox
 
 def elapsed(secs):
     minutes, secs = divmod(int(secs), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes}m {secs}s"
     return f"{minutes}m {secs}s" if minutes else f"{secs}s"
 
 class Screen:
