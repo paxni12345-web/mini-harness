@@ -1,4 +1,4 @@
-<p align="center"><img src="logo.svg" alt="mini-harness logo" width="360"></p>
+<p align="center"><img src="logo-clear.svg" alt="mini-harness logo" width="360"></p>
 
 # mini-harness (`mh`)
 
