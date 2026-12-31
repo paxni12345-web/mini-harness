@@ -102,6 +102,19 @@ class Screen:
                 del self.log[i]
             self.live, self.typed = {}, {}
 
+    def keys(self):
+        """Keys waiting on stdin. A keyboard's clipboard sends no paste markers, so add them to a burst."""
+        data = self.decoder.decode(os.read(self.fd, 4096))
+        while select.select([self.fd], [], [], 0.05)[0]:
+            more = os.read(self.fd, 4096)
+            if not more:
+                break
+            data += self.decoder.decode(more)
+        burst = len(data) > 200 or re.search(r"[\r\n].*[^\r\n]", data, re.S)
+        if burst and not self.pasting and "\x1b" not in data:
+            data = f"\x1b[200~{data}\x1b[201~"
+        return re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", data, re.S)
+
     def paste(self, k):
         """Collect a bracketed paste; a long one shows in the input box as [text#N]."""
         if k == "\x1b[200~":
@@ -166,7 +179,7 @@ class Screen:
             while not done.is_set():
                 fast = any(k.startswith("code") for k in list(self.live))
                 if select.select([self.fd], [], [], 0.05 if fast else 0.12)[0]:
-                    for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", self.decoder.decode(os.read(self.fd, 4096)), re.S):
+                    for k in self.keys():
                         if self.paste(k):
                             continue
                         items = self.matches()
@@ -359,8 +372,7 @@ class Screen:
                 self.draw()
             if not select.select([self.fd], [], [], 0.3)[0]:
                 continue
-            data = self.decoder.decode(os.read(self.fd, 4096))
-            for k in re.findall(r"\x1b\[<?[0-9;]*[~A-Za-z]|.", data, re.S):
+            for k in self.keys():
                 if self.paste(k):
                     continue
                 items = self.matches()
