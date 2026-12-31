@@ -1,8 +1,24 @@
 <p align="center"><img src="logo-clear.svg" alt="mini-harness logo" width="360"></p>
 
-# mini-harness (`mh`)
+<h1 align="center">mini-harness</h1>
 
-A tiny AI harness with three tools: `bash`, `build_tool`, `loop`. The AI can edit its own source, system prompt and tools.
+<p align="center">A tiny AI coding agent for your terminal that can edit itself.</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/python-3-3776AB" alt="Python 3">
+  <img src="https://img.shields.io/badge/pip%20packages-none-brightgreen" alt="No pip packages needed">
+</p>
+
+<p align="center"><img src="demo.svg" alt="mh writing and running a FizzBuzz script in its chat screen" width="760"></p>
+
+## What it does
+
+- **Three core tools:** `bash` runs commands, `build_tool` makes new reusable tools, and `loop` repeats work until a check passes.
+- **Edits itself:** the agent can change its own source, system prompt and tools.
+- **Watch it code:** code appears live with line numbers, and edited files show a +/- diff.
+- **Bring your own model:** works with OpenAI-compatible APIs that support tool calling.
+- **Made for small screens too:** runs in a plain terminal, including Ubuntu under Termux.
 
 ## Install
 ```bash
